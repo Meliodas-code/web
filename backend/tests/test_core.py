@@ -61,7 +61,8 @@ def test_mapped_for_emoji_can_separate_sides():
     assert r.parser_status=="PARSED"
     assert [x["unit_id"] for x in r.offered_items]==[1]
     assert [x["unit_id"] for x in r.requested_items]==[2]
-\n\nfrom si_core.analytics import build_unit_observations, calculate_unit_forecast, build_market_statistics, prediction_history_payload
+
+from si_core.analytics import build_unit_observations, calculate_unit_forecast, build_market_statistics, prediction_history_payload
 
 
 def test_unit_observations_separate_reported_from_confirmed():
