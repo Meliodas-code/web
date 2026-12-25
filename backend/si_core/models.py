@@ -2,12 +2,12 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-EmojiType = Literal["UNIT", "TRAIT", "PLUS", "FOR", "IGNORE"]
+SemanticEmojiType = Literal["UNIT", "TRAIT", "PLUS", "FOR", "IGNORE"]
 
 @dataclass(frozen=True)
 class EmojiMapping:
     token: str
-    emoji_type: EmojiType
+    emoji_type: SemanticEmojiType
     unit_id: int | None = None
     display_name: str = ""
     verified: bool = False
