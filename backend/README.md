@@ -60,3 +60,16 @@ Collect reaction snapshots for posts in the completed-trades channel only. Store
 Use deduplicated OFFER and AGREEMENT observations for demand/interest. Persist recommendation action labels exactly as ACQUIRE, TRADE_OUT, HOLD, OPPORTUNITY or OBSERVE (the current database CHECK constraint). Only TRADE_CONFIRMED contributes to confirmed execution counts/liquidity. Deduplicate edits and avoid counting repeated messages as separate completed trades. Persist daily market_history, market_statistics, predictions, prediction_history and trade_recommendations using exact existing columns and UTC timestamps.
 
 Run tests from this folder with: python -m pip install -e . && python -m pytest
+
+
+## Application service boundary
+
+The Discord adapter should call `SorcererIntelligenceService.handle_message(event)` for create/edit events and `handle_reaction_snapshot(event)` for W/F/L reaction-count snapshots. The service validates the configured guild and channel IDs before touching persistence. It contains no Discord SDK dependency.
+
+The Supabase repository requires the semantic-emoji/W-F-L migration to be applied first because it reads `emoji_mapping.semantic_type` and writes `trade_reaction_snapshots`. Until then, the deterministic parser can still be tested independently, but live persistence must remain disabled.
+
+Run the backend tests from `backend/`:
+```bash
+python -m pip install -e ".[dev]"
+python -m pytest -q
+```
