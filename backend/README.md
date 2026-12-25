@@ -45,7 +45,7 @@ Unknown custom emojis: upsert/increment emoji_discovery_log by emoji identity, u
 Call parse_trade_message(content, verified_mappings, source_kind, parser_version).
 - Trade channel: source_kind=TRADE_OFFER and trade_type=OFFER.
 - Completed-trade channel: source_kind=COMPLETED_TRADE and trade_type=AGREEMENT.
-- Unknown emoji, missing FOR, missing side or ambiguous parsing => parser_status=REVIEW; do not invent sides.
+- Unknown emoji, missing FOR, missing side or ambiguous parsing => parser returns NEEDS_REVIEW; persist discord_messages.parser_status=REVIEW and do not invent sides. Successful parses persist PROCESSED.
 - Keep one current trades_log row per source message. On edit, mark old parse row non-current and add a new parser-version row.
 - A reported AGREEMENT is NOT database-confirmed. Only mark TRADE_CONFIRMED after independent confirmation by both participants and valid evidence required by the database trigger. Never fabricate confirmation IDs.
 
@@ -55,6 +55,6 @@ Collect reaction snapshots for posts in DISCORD_COMPLETED_TRADES_CHANNEL_ID only
 
 ## Analytics
 
-Use deduplicated OFFER and AGREEMENT observations for demand/interest. Only TRADE_CONFIRMED contributes to confirmed execution counts/liquidity. Deduplicate edits and avoid counting repeated messages as separate completed trades. Persist daily market_history, market_statistics, predictions, prediction_history and trade_recommendations using exact existing columns and UTC timestamps.
+Use deduplicated OFFER and AGREEMENT observations for demand/interest. Persist recommendation action labels exactly as ACQUIRE, TRADE_OUT, HOLD, OPPORTUNITY or OBSERVE (the current database CHECK constraint). Only TRADE_CONFIRMED contributes to confirmed execution counts/liquidity. Deduplicate edits and avoid counting repeated messages as separate completed trades. Persist daily market_history, market_statistics, predictions, prediction_history and trade_recommendations using exact existing columns and UTC timestamps.
 
 Run tests from this folder with: python -m pip install -e . && python -m pytest
