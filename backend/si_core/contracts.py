@@ -10,6 +10,8 @@ def validate_message_event(event: dict[str, Any]) -> dict[str, Any]:
     for key in ("message_id","channel_id","author_discord_id"):
         if not str(event[key]).strip(): raise ValueError(f"{key} cannot be empty")
     datetime.fromisoformat(str(event["discord_created_at"]).replace("Z","+00:00"))
+    if event.get("discord_edited_at") is not None:
+        datetime.fromisoformat(str(event["discord_edited_at"]).replace("Z","+00:00"))
     return {**event,"guild_id":str(event["guild_id"]) if event["guild_id"] is not None else None,
             "message_id":str(event["message_id"]),"channel_id":str(event["channel_id"]),
             "author_discord_id":str(event["author_discord_id"])}
