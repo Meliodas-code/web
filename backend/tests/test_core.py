@@ -120,3 +120,15 @@ def test_forecast_trend_matches_rounded_estimate():
     })
     if result["estimated_value"] == 8:
         assert result["trend_direction"] == "STABLE"
+
+
+def test_custom_emoji_mapping_uses_discord_id_without_raw_token_column():
+    id_mappings = [
+        EmojiMapping("111", "UNIT", 1, "Alpha", True),
+        EmojiMapping("222", "UNIT", 2, "Beta", True),
+        EmojiMapping("777", "FOR", display_name="For", verified=True),
+    ]
+    r = parse_trade_message("<:alpha:111> <:for:777> <:beta:222>", id_mappings)
+    assert r.parser_status == "PARSED"
+    assert [x["unit_id"] for x in r.offered_items] == [1]
+    assert [x["unit_id"] for x in r.requested_items] == [2]
