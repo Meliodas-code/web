@@ -140,6 +140,18 @@ class SupabaseRepository:
                 "discord_message_id", str(message_id)).eq("is_current_version", True).execute()
             self.client.table("trades_log").insert(payload).execute()
 
+    def save_reaction_snapshot(self, message_id: str, channel_id: str,
+                               reaction_key: str, reaction_count: int) -> None:
+        if reaction_key not in {"W", "F", "L"}:
+            raise ValueError("Only W/F/L reaction snapshots can be stored")
+        self.client.table("trade_reaction_snapshots").insert({
+            "message_id": str(message_id),
+            "channel_id": str(channel_id),
+            "reaction_key": reaction_key,
+            "reaction_count": int(reaction_count),
+            "captured_at": _utc_now(),
+        }).execute()
+
     def process_message(self, event: dict[str, Any], source_kind: str) -> ParseResult:
         saved = self.save_message(event)
         mappings = self.load_verified_emoji_mappings()
