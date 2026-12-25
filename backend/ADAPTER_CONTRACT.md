@@ -153,3 +153,18 @@ This reprocesses non-deleted REVIEW messages using the latest verified mappings 
 ## Database prerequisite
 
 The migration `supabase/migrations/20261225180000_sorcerer_intelligence_semantics_wfl.sql` must be reviewed and applied before starting the bot. It adds emoji semantic types, W/F/L snapshots, JSONB lookup indexes, and the permission needed to evaluate prediction history. It has not been executed by this project workflow.
+
+
+## Discord intents and permissions
+
+Enable the intents needed to receive message content, message edits/deletes and reactions:
+
+```python
+intents = discord.Intents.default()
+intents.guilds = True
+intents.guild_messages = True
+intents.message_content = True
+intents.guild_reactions = True
+```
+
+The bot needs View Channel, Read Message History and access to the configured channels. Do not request Administrator permission. Enable the privileged Message Content Intent for the bot in the Discord Developer Portal. For raw reaction add/remove events, fetch the affected message and read the current count for the W/F/L reaction before forwarding the snapshot.
