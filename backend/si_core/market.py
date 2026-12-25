@@ -37,12 +37,13 @@ def calculate_market_metrics(observations: list[dict[str, Any]], min_observation
 def classify_trade_recommendation(current_value: int, estimated_value: int | None,
                                   demand_ratio: float | None, confidence: float,
                                   sufficient_data: bool) -> dict[str, Any]:
+    """Return action labels accepted by public.trade_recommendations.action."""
     if not sufficient_data or estimated_value is None or demand_ratio is None or confidence<0.65:
         action, reason="HOLD","Datos insuficientes o confianza baja; no se recomienda actuar."
     elif estimated_value>=current_value*1.12 and demand_ratio>=1.2:
-        action, reason="OBTAIN","Estimación al alza y demanda superior a la oferta."
+        action, reason="ACQUIRE","Estimación al alza y demanda superior a la oferta; puede convenir conseguir esta unidad."
     elif estimated_value<=current_value*0.88 and demand_ratio<0.8:
-        action, reason="RELEASE","Estimación a la baja y demanda débil."
+        action, reason="TRADE_OUT","Estimación a la baja y demanda débil; puede convenir soltar esta unidad."
     else:
         action, reason="HOLD","Señales mixtas o variación estimada insuficiente."
     return {"action":action,"confidence":round(max(0,min(1,confidence)),3),"explanation":reason}
