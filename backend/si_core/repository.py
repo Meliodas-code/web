@@ -1,0 +1,153 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any, Iterable
+
+from supabase import Client
+
+from .models import EmojiMapping, ParseResult
+from .parser import parse_trade_message
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _custom_parts(token: str) -> tuple[str | None, str | None]:
+    # Discord format: <:name:id> or <a:name:id>
+    if token.startswith("<") and token.endswith(">") and ":" in token:
+        parts = token[1:-1].split(":")
+        if len(parts) == 3 and parts[2].isdigit():
+            return parts[2], None
+    return None, token
+
+
+class SupabaseRepository:
+    """Persistence adapter. Instantiate only in a trusted backend using service_role."""
+
+    def __init__(self, client: Client):
+        self.client = client
+
+    def load_verified_emoji_mappings(self) -> list[EmojiMapping]:
+        rows = (self.client.table("emoji_mapping")
+                .select("emoji_type,discord_emoji_id,raw_emoji_string,normalized_unicode,unit_id,display_name,is_verified,semantic_type")
+                .eq("is_verified", True).execute().data)
+        result: list[EmojiMapping] = []
+        for row in rows:
+            token = row.get("raw_emoji_string") or row.get("normalized_unicode")
+            if not token and row.get("discord_emoji_id"):
+                # The adapter should store the exact Discord token in raw_emoji_string.
+                continue
+            if not token:
+                continue
+            result.append(EmojiMapping(
+                token=token,
+                emoji_type=row["semantic_type"],
+                unit_id=row.get("unit_id"),
+                display_name=row.get("display_name") or "",
+                verified=True,
+            ))
+        return result
+
+    def save_message(self, event: dict[str, Any]) -> dict[str, Any]:
+        existing = (self.client.table("discord_messages").select("*")
+                    .eq("message_id", event["message_id"]).limit(1).execute().data)
+        now = _utc_now()
+        payload = {
+            "message_id": str(event["message_id"]),
+            "guild_id": str(event["guild_id"]) if event.get("guild_id") else None,
+            "channel_id": str(event["channel_id"]),
+            "author_discord_id": str(event["author_discord_id"]),
+            "author_name": event.get("author_name") or "",
+            "content_original": event.get("content_original", event.get("content_current", "")),
+            "content_current": event.get("content_current", ""),
+            "discord_created_at": event["discord_created_at"],
+            "discord_edited_at": event.get("discord_edited_at"),
+            "last_received_at": now,
+            "message_type": event.get("message_type", "UNKNOWN"),
+        }
+        if not existing:
+            payload["received_at"] = now
+            payload["parser_status"] = "PENDING"
+            return self.client.table("discord_messages").insert(payload).execute().data[0]
+
+        old = existing[0]
+        if old.get("content_current") != payload["content_current"]:
+            revision = {
+                "message_id": payload["message_id"],
+                "revision_number": int(old.get("edit_count") or 0) + 1,
+                "content_text": old.get("content_current") or "",
+                "discord_edited_at": event.get("discord_edited_at"),
+            }
+            self.client.table("message_revisions").insert(revision).execute()
+            payload["edit_count"] = revision["revision_number"]
+            payload["parser_status"] = "PENDING"
+        else:
+            # Duplicate gateway delivery: update receipt time only, do not create a revision.
+            payload = {"last_received_at": now}
+        return (self.client.table("discord_messages").update(payload)
+                .eq("message_id", payload.get("message_id", old["message_id"]))
+                .execute().data[0])
+
+    def record_unknown_emojis(self, tokens: Iterable[str], message_id: str) -> None:
+        for token in set(tokens):
+            emoji_id, unicode_token = _custom_parts(token)
+            if emoji_id:
+                query = self.client.table("emoji_discovery_log").select("id,frequency_count,sample_message_ids").eq("discord_emoji_id", emoji_id).limit(1).execute().data
+            else:
+                query = self.client.table("emoji_discovery_log").select("id,frequency_count,sample_message_ids").eq("normalized_unicode", unicode_token).limit(1).execute().data
+            if query:
+                row = query[0]
+                ids = list(row.get("sample_message_ids") or [])
+                if message_id not in ids and len(ids) < 20:
+                    ids.append(message_id)
+                self.client.table("emoji_discovery_log").update({
+                    "last_seen_at": _utc_now(),
+                    "frequency_count": int(row.get("frequency_count") or 0) + 1,
+                    "sample_message_ids": ids,
+                }).eq("id", row["id"]).execute()
+            else:
+                payload = {
+                    "emoji_type": "CUSTOM" if emoji_id else "UNICODE",
+                    "discord_emoji_id": emoji_id,
+                    "raw_emoji_string": token if emoji_id else None,
+                    "normalized_unicode": unicode_token if not emoji_id else None,
+                    "sample_message_ids": [message_id],
+                    "status": "UNMAPPED",
+                }
+                self.client.table("emoji_discovery_log").insert(payload).execute()
+
+    def persist_parse(self, message_id: str, result: ParseResult) -> None:
+        parser_status = "PROCESSED" if result.parser_status == "PARSED" else "REVIEW"
+        self.client.table("discord_messages").update({
+            "message_type": result.message_type,
+            "parser_status": parser_status,
+            "parser_confidence": result.confidence,
+            "parser_version": result.parser_version,
+        }).eq("message_id", str(message_id)).execute()
+
+        # Keep older parser-version rows for audit; replace only the same version.
+        current = (self.client.table("trades_log").select("id")
+                   .eq("discord_message_id", str(message_id))
+                   .eq("parser_version", result.parser_version)
+                   .limit(1).execute().data)
+        payload = result.as_trade_log_payload()
+        payload["discord_message_id"] = str(message_id)
+        if current:
+            self.client.table("trades_log").update(payload).eq("id", current[0]["id"]).execute()
+        else:
+            self.client.table("trades_log").update({"is_current_version": False}).eq(
+                "discord_message_id", str(message_id)).eq("is_current_version", True).execute()
+            self.client.table("trades_log").insert(payload).execute()
+
+    def process_message(self, event: dict[str, Any], source_kind: str) -> ParseResult:
+        saved = self.save_message(event)
+        mappings = self.load_verified_emoji_mappings()
+        parsed = parse_trade_message(
+            event.get("content_current", ""),
+            mappings,
+            source_kind=source_kind,
+        )
+        self.record_unknown_emojis(parsed.unknown_emojis, str(event["message_id"]))
+        self.persist_parse(str(saved["message_id"]), parsed)
+        return parsed
