@@ -403,3 +403,55 @@ def test_atomic_parser_persistence_passes_edit_version_and_trade_payload():
     parsed = parse_trade_message(f"{A} FOR {B}", mappings())
     status = repository.persist_parse("m-atomic", parsed, expected_edit_count=2)
     assert status == "STALE"
+
+
+
+def test_unknown_emoji_discovery_uses_atomic_idempotent_rpc():
+    from si_core.repository import SupabaseRepository
+
+    class RpcCall:
+        def __init__(self, response):
+            self.response = response
+        def execute(self):
+            return type("Response", (), {"data": self.response})()
+
+    class Client:
+        def __init__(self):
+            self.calls = []
+        def rpc(self, name, args):
+            assert name == "si_record_unknown_emoji"
+            self.calls.append(args)
+            return RpcCall({"status": "COUNTED", "discovery_id": 9, "frequency_count": 4})
+
+    client = Client()
+    repository = SupabaseRepository(client)
+    repository.record_unknown_emojis(["<:mystery:999>", "🌀", "<:mystery:999>"], "message-42")
+
+    assert len(client.calls) == 2
+    by_type = {call["p_emoji_type"]: call for call in client.calls}
+    assert by_type["CUSTOM"]["p_discord_emoji_id"] == "999"
+    assert by_type["CUSTOM"]["p_raw_emoji_string"] is None
+    assert by_type["CUSTOM"]["p_normalized_unicode"] is None
+    assert by_type["UNICODE"]["p_discord_emoji_id"] is None
+    assert by_type["UNICODE"]["p_raw_emoji_string"] == "🌀"
+    assert by_type["UNICODE"]["p_normalized_unicode"] == "🌀"
+    assert all(call["p_message_id"] == "message-42" for call in client.calls)
+
+
+def test_unknown_emoji_discovery_rejects_unexpected_rpc_response():
+    from si_core.repository import SupabaseRepository
+
+    class RpcCall:
+        def execute(self):
+            return type("Response", (), {"data": {"status": "FAILED"}})()
+
+    class Client:
+        def rpc(self, *_args):
+            return RpcCall()
+
+    try:
+        SupabaseRepository(Client()).record_unknown_emojis(["<:mystery:999>"], "message-42")
+    except RuntimeError as exc:
+        assert "si_record_unknown_emoji" in str(exc)
+    else:
+        raise AssertionError("Unexpected RPC responses must fail loudly")
