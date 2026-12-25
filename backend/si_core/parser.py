@@ -10,7 +10,7 @@ PLUS_TEXT = {"+", "＋", "➕"}
 def _tokens(content: str, mappings: dict[str, EmojiMapping]) -> list[str]:
     found: list[tuple[int, str]] = [(m.start(), m.group(0)) for m in CUSTOM_EMOJI_RE.finditer(content)]
     for token in mappings:
-        if token.startswith("<"):
+        if token.startswith("<") or token.isdigit():
             continue
         start = 0
         while True:
@@ -21,13 +21,27 @@ def _tokens(content: str, mappings: dict[str, EmojiMapping]) -> list[str]:
             start = pos + len(token)
     return [token for _, token in sorted(found, key=lambda x: x[0])]
 
+def _mapping_for_token(token: str, mappings: dict[str, EmojiMapping]) -> EmojiMapping | None:
+    mapped = mappings.get(token)
+    if mapped is not None:
+        return mapped
+    match = CUSTOM_EMOJI_RE.fullmatch(token)
+    if match:
+        emoji_id = token.rsplit(":", 1)[-1].rstrip(">")
+        return mappings.get(emoji_id)
+    return None
+
+
 def _find_for_separator(content: str, mappings: dict[str, EmojiMapping]) -> tuple[int, int] | None:
     candidates: list[tuple[int, int]] = []
     text_match = FOR_RE.search(content or "")
     if text_match:
         candidates.append((text_match.start(), text_match.end()))
+    for match in CUSTOM_EMOJI_RE.finditer(content or ""):
+        if (_mapping_for_token(match.group(0), mappings) or EmojiMapping("", "IGNORE")).emoji_type == "FOR":
+            candidates.append((match.start(), match.end()))
     for token, mapping in mappings.items():
-        if mapping.emoji_type != "FOR":
+        if token.isdigit() or token.startswith("<") or mapping.emoji_type != "FOR":
             continue
         pos = content.find(token)
         if pos >= 0:
@@ -40,7 +54,7 @@ def parse_trade_message(content: str, mappings: Iterable[EmojiMapping],
     """Parse a listing. It never asserts that an exchange was completed."""
     mapping_by_token = {m.token: m for m in mappings if m.verified}
     tokens = _tokens(content or "", mapping_by_token)
-    unknown = sorted({t for t in tokens if CUSTOM_EMOJI_RE.fullmatch(t) and t not in mapping_by_token})
+    unknown = sorted({t for t in tokens if CUSTOM_EMOJI_RE.fullmatch(t) and _mapping_for_token(t, mapping_by_token) is None})
     split = _find_for_separator(content or "", mapping_by_token)
     warnings: list[str] = []
     if split:
@@ -54,7 +68,7 @@ def parse_trade_message(content: str, mappings: Iterable[EmojiMapping],
         items: list[dict] = []
         pending_traits: list[str] = []
         for token in side_tokens:
-            m = mapping_by_token.get(token)
+            m = _mapping_for_token(token, mapping_by_token)
             if token in PLUS_TEXT or (m and m.emoji_type in ("PLUS", "FOR", "IGNORE")):
                 continue
             if m is None:
