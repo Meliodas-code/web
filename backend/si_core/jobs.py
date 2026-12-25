@@ -2,15 +2,17 @@ from __future__ import annotations
 
 import os
 
-from supabase import create_client
 from dotenv import load_dotenv
+
+load_dotenv()
+
+from supabase import create_client
 
 from .repository import SupabaseRepository
 from .worker import evaluate_due_predictions, run_daily_analytics
 
 
 def main() -> None:
-    load_dotenv()
     url = os.environ.get("SUPABASE_URL", "").strip()
     key = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "").strip()
     if not url or not key:
