@@ -148,3 +148,46 @@ def test_known_unicode_trait_is_parsed():
     r = parse_trade_message(f"{A}🔥 FOR {B}", unicode_mappings)
     assert r.parser_status == "PARSED"
     assert r.offered_items[0]["traits"] == ["Flame"]
+
+def test_reaction_snapshot_waits_until_source_message_is_ingested():
+    class EmptyQuery:
+        def select(self, *_args):
+            return self
+        def eq(self, *_args):
+            return self
+        def limit(self, *_args):
+            return self
+        def execute(self):
+            return type("Response", (), {"data": []})()
+
+    class FakeClient:
+        def table(self, name):
+            assert name == "discord_messages"
+            return EmptyQuery()
+
+    class FakeRepository:
+        client = FakeClient()
+
+        def save_reaction_snapshot(self, **_kwargs):
+            raise AssertionError("Must not save a snapshot without its source message")
+
+    service = SorcererIntelligenceService(
+        FakeRepository(),
+        type("Config", (), {
+            "guild_id": "guild",
+            "trade_channel_id": "trade",
+            "completed_trades_channel_id": "completed",
+        })(),
+    )
+    result = service.handle_reaction_snapshot({
+        "message_id": "message-not-ingested",
+        "guild_id": "guild",
+        "channel_id": "completed",
+        "emoji_key": "W",
+        "count": 2,
+        "is_completed_trade_channel": True,
+    })
+    assert result == {
+        "status": "RETRY_AFTER_MESSAGE_INGEST",
+        "reason": "source_message_not_ingested",
+    }
