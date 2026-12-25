@@ -2,6 +2,14 @@
 
 This folder contains the deterministic parser and market-analytics core. The Discord bot is a separate adapter and must translate Discord events into these contracts.
 
+## Discord server configuration
+
+- Guild ID: `1231455183632994384`
+- Trade channel ID: `1231458151514247168`
+- Completed-trades / W-F-L channel ID: `1231458313259188224`
+
+The adapter must ignore messages and reactions from other guilds/channels. The owner will manage emoji mappings directly in Supabase; no Discord user ID allowlist or bot-side emoji administration command is required. Unknown emojis must be logged as unresolved and reprocessed after their mapping is manually verified in the database.
+
 ## Rules
 
 - Parse trade listings using verified emoji mappings only.
@@ -15,13 +23,7 @@ This folder contains the deterministic parser and market-analytics core. The Dis
 
 ## Environment
 
-Copy .env.example to .env in the backend deployment environment. Fill Discord IDs and secrets there. Never commit .env, DISCORD_TOKEN, or SUPABASE_SERVICE_ROLE_KEY.
-
-Required Discord configuration:
-- DISCORD_GUILD_ID
-- DISCORD_TRADE_CHANNEL_ID
-- DISCORD_COMPLETED_TRADES_CHANNEL_ID
-- DISCORD_ADMIN_USER_IDS (comma-separated IDs allowed to verify emoji meanings)
+Copy .env.example to .env in the backend deployment environment. The three Discord IDs above are already filled in. Add the secrets privately. Never commit .env, DISCORD_TOKEN, or SUPABASE_SERVICE_ROLE_KEY.
 
 Required secrets:
 - DISCORD_TOKEN
@@ -36,9 +38,9 @@ Use Discord message_id as idempotency key. Upsert discord_messages by message_id
 
 ## Emoji discovery and manual verification
 
-The current database emoji_type column means transport format only: CUSTOM or UNICODE. The migration in supabase/migrations adds semantic_type (UNIT, TRAIT, PLUS, FOR, IGNORE), which is the meaning selected by an administrator. Load only emoji_mapping rows where is_verified=true. A UNIT mapping requires unit_id referencing units.id.
+The current database emoji_type column means transport format only: CUSTOM or UNICODE. The migration in supabase/migrations adds semantic_type (UNIT, TRAIT, PLUS, FOR, IGNORE), which is the meaning selected by the owner. Load only emoji_mapping rows where is_verified=true. A UNIT mapping requires unit_id referencing units.id.
 
-Unknown custom emojis: upsert/increment emoji_discovery_log by emoji identity, update last_seen_at, frequency_count and sample_message_ids. Mark UNMAPPED and keep the message in REVIEW. Only configured Discord admins may verify mappings. Resolve unit names against units; never create units from free text. Once verified, set verified_by and verified_at, resolve discovery, and reprocess affected messages.
+Unknown custom emojis: upsert/increment emoji_discovery_log by emoji identity, update last_seen_at, frequency_count and sample_message_ids. Mark UNMAPPED and keep the message in REVIEW. Do not guess meanings. The owner manually updates emoji_mapping in Supabase, marks the mapping verified, resolves the discovery entry and triggers reprocessing of affected messages.
 
 ## Parse and trade persistence
 
@@ -51,7 +53,7 @@ Call parse_trade_message(content, verified_mappings, source_kind, parser_version
 
 ## W/F/L
 
-Collect reaction snapshots for posts in DISCORD_COMPLETED_TRADES_CHANNEL_ID only. The migration adds trade_reaction_snapshots; store W/F/L count snapshots there, not in vote_events. vote_events is reserved for formal unit-value proposals.
+Collect reaction snapshots for posts in the completed-trades channel only. Store W/F/L count snapshots in trade_reaction_snapshots, not in vote_events. vote_events is reserved for formal unit-value proposals.
 
 ## Analytics
 
