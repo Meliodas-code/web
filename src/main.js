@@ -4136,6 +4136,7 @@ function buildPredictionsView() {
   notice.textContent = t(lang, "predictions.beta_notice");
   header.appendChild(notice);
   wrap.appendChild(header);
+  wrap.appendChild(buildMarketIntelligencePanel());
 
   const rows = buildPredictions(units, vote_values, valueHistory);
   const summary = predictionSummary(rows);
@@ -4558,7 +4559,7 @@ async function bootstrap() {
   playPageIntro();
   warmUnitTemplates(units, assetUrl).catch(() => {});
   renderApp();
-  refreshMarketIntelligence(false);
+  refreshMarketIntelligence(true);
   window.setInterval(() => refreshMarketIntelligence(true), 5 * 60 * 1000);
   resolveTesterIpAccess().then(() => renderApp());
 
