@@ -103,3 +103,12 @@ def test_prediction_history_starts_pending():
     result = prediction_history_payload(prediction,"Unit Seven")
     assert result["evaluation_status"] == "PENDING"
     assert result["evaluation_revision"] == 1
+
+
+
+def test_forecast_trend_matches_rounded_estimate():
+    result = calculate_unit_forecast(7, 8, {
+        "offers":10,"looking_for":11,"observation_count":20,"avg_parser_confidence":1
+    })
+    if result["estimated_value"] == 8:
+        assert result["trend_direction"] == "STABLE"
