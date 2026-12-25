@@ -65,7 +65,7 @@ event = {
     "channel_id": str(message.channel.id),
     "author_discord_id": str(message.author.id),
     "author_name": message.author.display_name,
-    "content_original": original_content,
+    "content_original": message.content if not message.edited_at else before.content,
     "content_current": message.content,
     "discord_created_at": message.created_at.isoformat(),
     "discord_edited_at": message.edited_at.isoformat() if message.edited_at else None,
