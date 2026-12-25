@@ -74,3 +74,15 @@ From `backend/`:
 python -m pip install -e ".[dev]"
 python -m pytest -q
 ```
+
+
+### Atomic message persistence (RPC)
+Message creation/edits and revision numbering are serialized by
+`si_save_discord_message(jsonb)` using a PostgreSQL row lock. Parser output
+and the current `trades_log` interpretation are committed together through
+`si_persist_message_parse(...)`. The parser sends the `edit_count` it read;
+if a newer edit won the race, the RPC returns `STALE` and the core reloads and
+retries up to three times. Both functions are `SECURITY INVOKER`; execution is
+granted only to `service_role`. Apply
+`20261225210000_sorcerer_message_atomicity.sql` before deploying this backend
+revision. No frontend or public role calls these RPCs.
