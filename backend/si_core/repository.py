@@ -34,10 +34,10 @@ class SupabaseRepository:
                 .eq("is_verified", True).execute().data)
         result: list[EmojiMapping] = []
         for row in rows:
-            token = row.get("raw_emoji_string") or row.get("normalized_unicode")
-            if not token and row.get("discord_emoji_id"):
-                # The adapter should store the exact Discord token in raw_emoji_string.
-                continue
+            if row.get("emoji_type") == "CUSTOM":
+                token = str(row.get("discord_emoji_id") or "")
+            else:
+                token = row.get("normalized_unicode") or row.get("raw_emoji_string")
             if not token:
                 continue
             result.append(EmojiMapping(
@@ -111,7 +111,7 @@ class SupabaseRepository:
                 payload = {
                     "emoji_type": "CUSTOM" if emoji_id else "UNICODE",
                     "discord_emoji_id": emoji_id,
-                    "raw_emoji_string": token if emoji_id else None,
+                    "raw_emoji_string": None,
                     "normalized_unicode": unicode_token if not emoji_id else None,
                     "sample_message_ids": [message_id],
                     "status": "UNMAPPED",
