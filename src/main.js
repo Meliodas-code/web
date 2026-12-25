@@ -1,5 +1,6 @@
 import { assetUrl } from "./assetUrl.js";
 import { loadUnitsAndVotes } from "./supabase/loadData.js";
+import { loadMarketIntelligence } from "./supabase/marketIntelligence.js";
 import {
   rarityRank,
   normalizeRarity,
@@ -42,6 +43,7 @@ const OFFICIAL_VALUE_LIST_URL =
 let units = [];
 /** @type {Record<string, Record<string, number>>} */
 let vote_values = {};
+let marketIntelligence = { predictions: [], recommendations: [], loadedAt: null, error: null, loading: false };
 /** @type {Array<{at:number, units:Record<string, {valor:number, votes:Record<string, number>}>}>} */
 let valueHistory = [];
 let predictionsFilter =
@@ -3951,6 +3953,179 @@ function groupPredictionRowsByRarity(filteredRows) {
   return order.map((rarityId) => ({ rarityId, rows: map.get(rarityId) || [] }));
 }
 
+
+function buildMarketIntelligencePanel() {
+  const panel = document.createElement("section");
+  panel.className = "pred-dash pred-ai-panel";
+  const head = document.createElement("div");
+  head.className = "pred-dash-head";
+  const titleWrap = document.createElement("div");
+  titleWrap.className = "pred-dash-title-wrap";
+  const title = document.createElement("h3");
+  title.className = "pred-dash-title";
+  title.textContent = lang === "en" ? "AI market intelligence" : "Inteligencia de mercado IA";
+  const badge = document.createElement("span");
+  badge.className = "pred-dash-beta";
+  badge.textContent = "SI 8.1";
+  titleWrap.append(title, badge);
+  const hint = document.createElement("p");
+  hint.className = "pred-dash-hint muted";
+  if (marketIntelligence.loading) {
+    hint.textContent = lang === "en" ? "Loading market data…" : "Cargando datos del mercado…";
+  } else if (marketIntelligence.loadedAt) {
+    hint.textContent = (lang === "en" ? "Updated " : "Actualizado ") +
+      new Date(marketIntelligence.loadedAt).toLocaleString(lang === "en" ? "en-GB" : "es-ES");
+  } else {
+    hint.textContent = lang === "en" ? "Waiting for the first daily calculation." : "Esperando al primer cálculo diario.";
+  }
+  head.append(titleWrap, hint);
+  panel.appendChild(head);
+
+  if (marketIntelligence.error) {
+    const error = document.createElement("p");
+    error.className = "muted";
+    error.textContent = (lang === "en" ? "Market data unavailable: " : "Datos del mercado no disponibles: ") + marketIntelligence.error;
+    panel.appendChild(error);
+  }
+
+  const predictionByUnit = new Map(
+    marketIntelligence.predictions.map((row) => [Number(row.unit_id), row]),
+  );
+  const recommendationByUnit = new Map(
+    marketIntelligence.recommendations.map((row) => [Number(row.unit_id), row]),
+  );
+  const unitById = new Map(units.map((unit) => [Number(unit.id), unit]));
+  const unitIds = [...new Set([
+    ...marketIntelligence.recommendations.map((row) => Number(row.unit_id)),
+    ...marketIntelligence.predictions.map((row) => Number(row.unit_id)),
+  ])].filter((id) => unitById.has(id));
+
+  if (!unitIds.length) {
+    const empty = document.createElement("p");
+    empty.className = "muted";
+    empty.textContent = lang === "en"
+      ? "No AI recommendations have been published yet. The existing local trend panel remains available below."
+      : "Todavía no hay recomendaciones de IA publicadas. El panel de tendencias local sigue disponible debajo.";
+    panel.appendChild(empty);
+    return panel;
+  }
+
+  const grid = document.createElement("div");
+  grid.className = "pred-list pred-list--grid";
+  const actionLabels = {
+    ACQUIRE: lang === "en" ? "GET / ACQUIRE" : "CONSEGUIR",
+    TRADE_OUT: lang === "en" ? "TRADE OUT" : "SOLTAR / CAMBIAR",
+    HOLD: lang === "en" ? "HOLD" : "MANTENER",
+    OPPORTUNITY: lang === "en" ? "OPPORTUNITY" : "OPORTUNIDAD",
+    OBSERVE: lang === "en" ? "OBSERVE" : "OBSERVAR",
+  };
+  const trendLabels = {
+    UP: lang === "en" ? "Expected to rise" : "Se espera que suba",
+    DOWN: lang === "en" ? "Expected to fall" : "Se espera que baje",
+    STABLE: lang === "en" ? "Expected stable" : "Se espera estabilidad",
+  };
+
+  for (const id of unitIds) {
+    const unit = unitById.get(id);
+    const prediction = predictionByUnit.get(id);
+    const recommendation = recommendationByUnit.get(id);
+    const card = document.createElement("article");
+    const trend = prediction?.trend_direction || "STABLE";
+    card.className = [
+      "pred-card",
+      cardRarityClass(unit.rareza),
+      predictionTrendAccentClass(trend === "UP" ? "forecast_up" : trend === "DOWN" ? "forecast_down" : "stable"),
+    ].filter(Boolean).join(" ");
+
+    const headRow = document.createElement("div");
+    headRow.className = "pred-card-head";
+    const identity = document.createElement("div");
+    identity.className = "pred-card-identity";
+    if (unit.imagen) {
+      const face = document.createElement("div");
+      face.className = "pred-card-face";
+      const image = document.createElement("img");
+      image.className = "pred-card-thumb";
+      image.src = assetUrl(unit.imagen);
+      image.alt = "";
+      face.appendChild(image);
+      identity.appendChild(face);
+    }
+    const info = document.createElement("div");
+    info.className = "pred-card-info";
+    const nameRow = document.createElement("div");
+    nameRow.className = "pred-card-name-row";
+    const name = document.createElement("span");
+    name.className = "pred-card-name";
+    name.textContent = unitDisplayName(unit);
+    nameRow.append(name, buildRarityBadge(unit.rareza));
+    info.appendChild(nameRow);
+    const values = document.createElement("div");
+    values.className = "pred-card-meta-row";
+    const official = document.createElement("span");
+    official.className = "pred-card-val";
+    official.textContent = (lang === "en" ? "Official: " : "Oficial: ") + unit.valor;
+    const estimated = document.createElement("span");
+    estimated.className = "pred-card-val";
+    estimated.textContent = prediction
+      ? (lang === "en" ? "Estimate: " : "Estimación: ") + prediction.estimated_value
+      : (lang === "en" ? "No forecast" : "Sin predicción");
+    values.append(official, estimated);
+    info.appendChild(values);
+    identity.appendChild(info);
+    headRow.appendChild(identity);
+
+    const side = document.createElement("div");
+    side.className = "pred-card-side";
+    const action = document.createElement("span");
+    action.className = "pred-card-main-trend";
+    action.textContent = actionLabels[recommendation?.action] || (lang === "en" ? "NO ACTION" : "SIN ACCIÓN");
+    side.appendChild(action);
+    const confidence = document.createElement("span");
+    confidence.className = "pred-card-meta-row muted";
+    const confidenceValue = recommendation?.confidence ?? prediction?.confidence_score;
+    confidence.textContent = confidenceValue == null ? "—" : Math.round(Number(confidenceValue) * 100) + "%";
+    side.appendChild(confidence);
+    headRow.appendChild(side);
+    card.appendChild(headRow);
+
+    const detail = document.createElement("div");
+    detail.className = "pred-card-trends";
+    const trendPill = document.createElement("span");
+    trendPill.className = "pred-card-main-trend";
+    trendPill.textContent = prediction ? trendLabels[trend] : (lang === "en" ? "No forecast" : "Sin predicción");
+    detail.appendChild(trendPill);
+    const horizon = document.createElement("span");
+    horizon.className = "muted";
+    if (prediction) horizon.textContent = (lang === "en" ? "Horizon: " : "Horizonte: ") + prediction.horizon_days + (lang === "en" ? " days" : " días");
+    detail.appendChild(horizon);
+    card.appendChild(detail);
+
+    const explanation = document.createElement("p");
+    explanation.className = "muted";
+    explanation.textContent = recommendation?.explanation || prediction?.reasoning || "";
+    card.appendChild(explanation);
+    grid.appendChild(card);
+  }
+  panel.appendChild(grid);
+  return panel;
+}
+
+async function refreshMarketIntelligence(shouldRender = true) {
+  marketIntelligence.loading = true;
+  try {
+    const result = await loadMarketIntelligence();
+    marketIntelligence = { ...result, loading: false };
+  } catch (error) {
+    marketIntelligence = {
+      ...marketIntelligence,
+      loading: false,
+      error: error?.message || String(error),
+    };
+  }
+  if (shouldRender && appBootstrapped && currentRoute() === "predictions") renderApp();
+}
+
 function buildPredictionsView() {
   const wrap = document.createElement("div");
   wrap.className = "view-predictions";
@@ -4383,6 +4558,8 @@ async function bootstrap() {
   playPageIntro();
   warmUnitTemplates(units, assetUrl).catch(() => {});
   renderApp();
+  refreshMarketIntelligence(false);
+  window.setInterval(() => refreshMarketIntelligence(true), 5 * 60 * 1000);
   resolveTesterIpAccess().then(() => renderApp());
 
   window.addEventListener("hashchange", () => {
