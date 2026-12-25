@@ -73,7 +73,6 @@ class SorcererIntelligenceService:
             "warnings": parsed.warnings,
         }
 
-
     def reprocess_review_queue(self, limit: int = 200) -> dict[str, int]:
         rows = (self.repository.client.table("discord_messages").select("message_id")
             .eq("parser_status", "REVIEW").eq("is_deleted", False)
@@ -95,13 +94,26 @@ class SorcererIntelligenceService:
             raise ValueError("W/F/L snapshots are restricted to the configured completed-trades channel")
         if event.get("guild_id") and str(event["guild_id"]) != self.config.guild_id:
             raise ValueError("Reaction belongs to an unexpected Discord guild")
-        summary = calculate_wfl_summary(
-            [{"key": event["emoji_key"], "count": event["count"]}],
-            min_votes=1,
-        )
+
         category = str(event["emoji_key"]).upper()
         if category not in {"W", "F", "L"}:
             return {"status": "IGNORED", "reason": "not_a_wfl_reaction"}
+
+        # trade_reaction_snapshots.message_id references discord_messages.message_id.
+        # Gateway reaction events can arrive before this process has ingested the source post.
+        message_rows = (self.repository.client.table("discord_messages")
+            .select("message_id").eq("message_id", event["message_id"])
+            .limit(1).execute().data or [])
+        if not message_rows:
+            return {
+                "status": "RETRY_AFTER_MESSAGE_INGEST",
+                "reason": "source_message_not_ingested",
+            }
+
+        summary = calculate_wfl_summary(
+            [{"key": category, "count": event["count"]}],
+            min_votes=1,
+        )
         self.repository.save_reaction_snapshot(
             message_id=event["message_id"],
             channel_id=event["channel_id"],
