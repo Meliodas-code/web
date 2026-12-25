@@ -262,3 +262,64 @@ def test_review_queue_reprocesses_completed_channel_as_agreement_source():
     result = service.reprocess_review_queue(limit=10)
     assert result == {"scanned": 1, "processed": 1, "still_review": 0}
     assert repository.reprocessed == [("completed-message", "COMPLETED_TRADE")]
+
+
+def test_reaction_snapshot_rejects_message_from_different_channel():
+    class Query:
+        def select(self, *_args): return self
+        def eq(self, *_args): return self
+        def limit(self, *_args): return self
+        def execute(self):
+            return type("Response", (), {"data": [{
+                "message_id": "m1", "channel_id": "another-channel", "is_deleted": False,
+            }]})()
+    class Client:
+        def table(self, _name): return Query()
+    class Repository:
+        client = Client()
+    service = SorcererIntelligenceService(
+        Repository(),
+        type("Config", (), {
+            "guild_id": "guild", "trade_channel_id": "trade",
+            "completed_trades_channel_id": "completed",
+        })(),
+    )
+    event = {
+        "message_id": "m1", "guild_id": "guild", "channel_id": "completed",
+        "emoji_key": "W", "count": 1, "is_completed_trade_channel": True,
+    }
+    try:
+        service.handle_reaction_snapshot(event)
+    except ValueError as exc:
+        assert "does not match" in str(exc)
+    else:
+        raise AssertionError("A reaction must not be attached to a message in another channel")
+
+
+def test_reaction_snapshot_ignores_deleted_source_message():
+    class Query:
+        def select(self, *_args): return self
+        def eq(self, *_args): return self
+        def limit(self, *_args): return self
+        def execute(self):
+            return type("Response", (), {"data": [{
+                "message_id": "m1", "channel_id": "completed", "is_deleted": True,
+            }]})()
+    class Client:
+        def table(self, _name): return Query()
+    class Repository:
+        client = Client()
+        def save_reaction_snapshot(self, **_kwargs):
+            raise AssertionError("Deleted source messages must not receive new reaction snapshots")
+    service = SorcererIntelligenceService(
+        Repository(),
+        type("Config", (), {
+            "guild_id": "guild", "trade_channel_id": "trade",
+            "completed_trades_channel_id": "completed",
+        })(),
+    )
+    result = service.handle_reaction_snapshot({
+        "message_id": "m1", "guild_id": "guild", "channel_id": "completed",
+        "emoji_key": "W", "count": 0, "is_completed_trade_channel": True,
+    })
+    assert result == {"status": "IGNORED", "reason": "source_message_deleted"}
