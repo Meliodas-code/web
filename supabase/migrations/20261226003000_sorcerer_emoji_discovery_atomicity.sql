@@ -41,6 +41,7 @@ as $$
 declare
     v_discovery public.emoji_discovery_log%rowtype;
     v_created boolean := false;
+    v_rows integer := 0;
     v_observation_id bigint;
     v_observation_inserted boolean := false;
     v_status text;
@@ -78,8 +79,8 @@ begin
         raise exception 'Unsupported emoji_type: %', p_emoji_type;
     end if;
 
-    get diagnostics v_created = row_count;
-    v_created := v_created;
+    get diagnostics v_rows = row_count;
+    v_created := v_rows > 0;
 
     if p_emoji_type = 'CUSTOM' then
         select * into v_discovery
