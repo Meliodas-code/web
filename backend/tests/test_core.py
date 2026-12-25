@@ -455,3 +455,22 @@ def test_unknown_emoji_discovery_rejects_unexpected_rpc_response():
         assert "si_record_unknown_emoji" in str(exc)
     else:
         raise AssertionError("Unexpected RPC responses must fail loudly")
+
+
+
+def test_prediction_expiry_uses_full_horizon_from_publication_time():
+    from datetime import datetime, timezone
+    from si_core.repository import _prediction_expiry
+
+    issued = datetime(2026, 12, 26, 3, 20, tzinfo=timezone.utc)
+    expiry = _prediction_expiry(7, issued)
+    assert expiry == "2027-01-02T03:20:00+00:00"
+    assert expiry != "2027-01-02T00:00:00+00:00"
+
+
+def test_prediction_expiry_normalizes_naive_timestamp_to_utc():
+    from datetime import datetime
+    from si_core.repository import _prediction_expiry
+
+    expiry = _prediction_expiry(1, datetime(2026, 12, 26, 3, 20))
+    assert expiry == "2026-12-27T03:20:00+00:00"
