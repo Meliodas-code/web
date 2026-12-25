@@ -191,3 +191,22 @@ def test_reaction_snapshot_waits_until_source_message_is_ingested():
         "status": "RETRY_AFTER_MESSAGE_INGEST",
         "reason": "source_message_not_ingested",
     }
+
+
+def test_source_kind_is_preserved_from_original_channel():
+    service = SorcererIntelligenceService(
+        type("Repo", (), {"client": None})(),
+        type("Config", (), {
+            "guild_id": "guild",
+            "trade_channel_id": "trade",
+            "completed_trades_channel_id": "completed",
+        })(),
+    )
+    assert service._source_kind_for_channel("trade") == "TRADE_OFFER"
+    assert service._source_kind_for_channel("completed") == "COMPLETED_TRADE"
+    try:
+        service._source_kind_for_channel("unconfigured")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Unconfigured channels must not be reprocessed")
