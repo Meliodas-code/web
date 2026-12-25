@@ -36,7 +36,11 @@ class SorcererIntelligenceService:
             return {"status": "IGNORED", "reason": "channel_not_configured"}
 
         previous_unit_ids = self.repository.get_unit_ids_for_message(str(event["message_id"]))
-        parsed = self.repository.process_message(event, source_kind)
+        parsed, persistence_status = self.repository.process_message(event, source_kind)
+        if persistence_status == "IGNORED_DELETED":
+            return {"status": "IGNORED", "reason": "source_message_deleted"}
+        if persistence_status != "PERSISTED" or parsed is None:
+            return {"status": "RETRY", "reason": "message_changed_during_parse"}
         affected_unit_ids = set(previous_unit_ids)
         affected_unit_ids.update(item["unit_id"] for item in parsed.offered_items + parsed.requested_items)
         if affected_unit_ids:
