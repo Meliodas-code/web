@@ -76,7 +76,7 @@ def run_incremental_analytics_for_units(
             for message in messages:
                 message_id = str(message["message_id"])
                 author_by_message[message_id] = str(message.get("author_discord_id") or "")
-                if not message.get("is_deleted", False):
+                if not message.get("is_deleted", False) and message.get("parser_status") == "PROCESSED":
                     active_message_ids.add(message_id)
 
         trades = [
@@ -154,7 +154,7 @@ def run_daily_analytics(repository: SupabaseRepository) -> dict[str, Any]:
         for message in messages:
             message_id = str(message["message_id"])
             author_by_message[message_id] = str(message.get("author_discord_id") or "")
-            if not message.get("is_deleted", False):
+            if not message.get("is_deleted", False) and message.get("parser_status") == "PROCESSED":
                 active_message_ids.add(message_id)
 
     trades = [
