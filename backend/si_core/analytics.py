@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+import os
 from datetime import date, datetime, timedelta, timezone
 from statistics import pstdev
 from typing import Any
@@ -9,6 +10,8 @@ from .market import calculate_wfl_summary, classify_trade_recommendation
 
 MODEL_VERSION = "SI-MARKET-1.0"
 FORMULA_VERSION = "8.1"
+MIN_MARKET_OBSERVATIONS = max(1, int(os.getenv("SI_MIN_MARKET_OBSERVATIONS", "10")))
+MIN_WFL_VOTES = max(1, int(os.getenv("SI_MIN_WFL_VOTES", "5")))
 
 
 def _items(row: dict[str, Any], key: str) -> list[dict[str, Any]]:
@@ -29,6 +32,7 @@ def _unit_ids(row: dict[str, Any], key: str) -> set[int]:
 def build_unit_observations(
     trade_rows: list[dict[str, Any]],
     wfl_by_message: dict[str, list[dict[str, Any]]] | None = None,
+    min_wfl_votes: int = MIN_WFL_VOTES,
 ) -> dict[int, dict[str, Any]]:
     """Aggregate demand from trade-channel OFFERs; keep completed reports separate."""
     wfl_by_message = wfl_by_message or {}
@@ -89,7 +93,7 @@ def build_unit_observations(
             if bucket["confidence_count"] else 0.0
         )
         bucket["wfl_summary"] = calculate_wfl_summary(
-            [{"key": k, "count": v} for k, v in bucket["wfl"].items()], min_votes=5
+            [{"key": k, "count": v} for k, v in bucket["wfl"].items()], min_votes=min_wfl_votes
         )
         bucket["authors"] = sorted(bucket["authors"])
         bucket["source_messages"] = sorted(bucket["source_messages"])
@@ -102,7 +106,7 @@ def calculate_unit_forecast(
     unit_id: int,
     official_value: int,
     observation: dict[str, Any],
-    min_observations: int = 10,
+    min_observations: int = MIN_MARKET_OBSERVATIONS,
     horizon_days: int = 7,
 ) -> dict[str, Any]:
     """Conservative relative forecast; it never mutates units.valor."""
@@ -169,7 +173,8 @@ def calculate_unit_forecast(
     }
 
 
-def build_market_statistics(observation: dict[str, Any], history_values: list[int] | None = None) -> dict[str, Any]:
+def build_market_statistics(observation: dict[str, Any], history_values: list[int] | None = None,
+                            min_observations: int = MIN_MARKET_OBSERVATIONS) -> dict[str, Any]:
     values = [int(x) for x in (history_values or []) if int(x) >= 0]
     volatility = round(pstdev(values) / (sum(values) / len(values)) * 100, 2) if len(values) > 1 and sum(values) else None
     offers = int(observation.get("offers", 0))
@@ -179,7 +184,7 @@ def build_market_statistics(observation: dict[str, Any], history_values: list[in
         "volatility_score": volatility,
         "liquidity_index": round(min(100.0, confirmed / offers * 100), 2) if offers else None,
         "demand_supply_ratio": round(ratio, 4) if ratio is not None else None,
-        "sufficient_data": int(observation.get("observation_count", 0)) >= 10,
+        "sufficient_data": int(observation.get("observation_count", 0)) >= min_observations,
         "formula_version": FORMULA_VERSION,
     }
 
