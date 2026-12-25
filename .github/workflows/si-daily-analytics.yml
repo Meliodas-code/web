@@ -10,6 +10,7 @@ permissions:
 
 jobs:
   publish:
+    if: github.event_name == 'workflow_dispatch' || vars.SI_ANALYTICS_ENABLED == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
