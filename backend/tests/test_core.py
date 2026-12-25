@@ -4,10 +4,16 @@ from si_core.market import calculate_wfl_summary, calculate_market_metrics, clas
 from si_core.contracts import validate_reaction_event
 
 A="<:alpha:111>"; B="<:beta:222>"; C="<:gamma:333>"; PLUS="<:plus:444>"; TRAIT="<:trait:666>"; FOR="<:for:777>"
+
 def mappings():
-    return [EmojiMapping(A,"UNIT",1,"Alpha",True),EmojiMapping(B,"UNIT",2,"Beta",True),
-            EmojiMapping(C,"UNIT",3,"Gamma",True),EmojiMapping(PLUS,"PLUS",display_name="Plus",verified=True),
-            EmojiMapping(TRAIT,"TRAIT",display_name="Trait X",verified=True),\n            EmojiMapping(FOR,"FOR",display_name="For",verified=True)]
+    return [
+        EmojiMapping(A,"UNIT",1,"Alpha",True),
+        EmojiMapping(B,"UNIT",2,"Beta",True),
+        EmojiMapping(C,"UNIT",3,"Gamma",True),
+        EmojiMapping(PLUS,"PLUS",display_name="Plus",verified=True),
+        EmojiMapping(TRAIT,"TRAIT",display_name="Trait X",verified=True),
+        EmojiMapping(FOR,"FOR",display_name="For",verified=True),
+    ]
 
 def test_parse_offer_and_request():
     r=parse_trade_message(f"{A} {PLUS} {B} FOR {C}",mappings())
@@ -42,9 +48,12 @@ def test_recommendation_conservative():
 
 def test_wfl_only_completed_channel():
     event={"message_id":"1","channel_id":"2","emoji_key":"W","count":1,"is_completed_trade_channel":False}
-    try: validate_reaction_event(event)
-    except ValueError: pass
-    else: raise AssertionError("W/F/L must be restricted to completed-trade channel")
+    try:
+        validate_reaction_event(event)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("W/F/L must be restricted to completed-trade channel")
 
 def test_mapped_for_emoji_can_separate_sides():
     r=parse_trade_message(f"{A} {FOR} {B}",mappings())
