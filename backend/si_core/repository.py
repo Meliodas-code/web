@@ -13,6 +13,15 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _as_utc_datetime(value: Any) -> datetime | None:
+    if value in (None, ""):
+        return None
+    parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
 def _unit_ids(row: dict[str, Any], key: str) -> set[int]:
     items = row.get(key) or []
     found: set[int] = set()
@@ -84,6 +93,20 @@ class SupabaseRepository:
             return self.client.table("discord_messages").insert(payload).execute().data[0]
 
         old = existing[0]
+        # Discord can deliver an older cached edit after a newer edit or delete.
+        # Never let that stale event overwrite the latest stored body.
+        if old.get("is_deleted", False):
+            return old
+        old_edited_at = _as_utc_datetime(old.get("discord_edited_at"))
+        incoming_edited_at = _as_utc_datetime(event.get("discord_edited_at"))
+        if old_edited_at and (
+            incoming_edited_at is None or incoming_edited_at <= old_edited_at
+        ) and old.get("content_current") != payload["content_current"]:
+            self.client.table("discord_messages").update({
+                "last_received_at": now
+            }).eq("message_id", payload["message_id"]).execute()
+            return old
+
         if old.get("content_current") != payload["content_current"]:
             # The first-seen content is immutable; only content_current changes.
             payload["content_original"] = old.get("content_original") or payload["content_original"]
@@ -327,8 +350,10 @@ class SupabaseRepository:
     def process_message(self, event: dict[str, Any], source_kind: str) -> ParseResult:
         saved = self.save_message(event)
         mappings = self.load_verified_emoji_mappings()
+        # Parse the persisted body, not the incoming event body: save_message may
+        # have rejected a stale edit or a delayed event for an already deleted post.
         parsed = parse_trade_message(
-            event.get("content_current", ""),
+            saved.get("content_current") or "",
             mappings,
             source_kind=source_kind,
         )
