@@ -88,5 +88,5 @@ granted only to `service_role`. Apply
 revision. No frontend or public role calls these RPCs.
 
 
-### Atomic unknown-emoji discovery (migration pending)
-Unknown emoji observations are written through `si_record_unknown_emoji(...)`, not a client-side SELECT/INSERT/UPDATE sequence. PostgreSQL locks the discovery row and stores a unique `(discovery_id, message_id)` observation, so duplicate Discord deliveries and concurrent messages cannot double-count the same pair. Existing `sample_message_ids` are backfilled into the observation table; the display sample remains capped at 100 IDs. Apply `20261226003000_sorcerer_emoji_discovery_atomicity.sql` before deploying this repository revision. Until then, this backend revision must not be started against Supabase.
+### Atomic unknown-emoji discovery (applied and verified)
+Unknown emoji observations are written through `si_record_unknown_emoji(...)`, not a client-side SELECT/INSERT/UPDATE sequence. PostgreSQL locks the discovery row and stores a unique `(discovery_id, message_id)` observation, so duplicate Discord deliveries and concurrent messages cannot double-count the same pair. Existing `sample_message_ids` were backfilled into the observation table where the referenced Discord messages still existed; the display sample remains capped at 100 IDs. Migration `20261226003000_sorcerer_emoji_discovery_atomicity.sql` is applied to the linked Supabase project and verified. RLS is enabled, public roles have no table access or RPC execution, and `service_role` has the required table, sequence and function privileges.
