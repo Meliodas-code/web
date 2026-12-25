@@ -87,3 +87,6 @@ The analytics module returns payloads; scheduled persistence into market_history
 ## Scheduled publication
 
 A trusted scheduled worker may load `units`, current `trades_log` rows, message authors and W/F/L snapshots, call `build_unit_observations`, then call `calculate_unit_forecast` per unit and `repository.persist_unit_analytics(...)`. The persistence method upserts daily history/statistics and replaces the active prediction/recommendation while retaining prediction history. Run it at most once per unit per daily calculation cycle. It must not be exposed as an unauthenticated frontend endpoint and must never update `units.valor`.
+
+
+The initial scheduled worker is `si_core.worker.run_daily_analytics(repository)`. It reads unit values, current parser rows, author IDs and the latest W/F/L snapshot per message/reaction, then publishes one daily aggregate per unit. Configure it as a private UTC daily job after the migration and integration tests are complete. It is intentionally not exposed as an HTTP route.
