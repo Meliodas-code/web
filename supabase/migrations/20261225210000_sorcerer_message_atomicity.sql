@@ -99,7 +99,7 @@ begin
     end if;
 
     update public.discord_messages
-    set discord_edited_at = coalesce(v_incoming_edited, v_row.discord_edited_at),
+    set discord_edited_at = greatest(v_incoming_edited, v_row.discord_edited_at),
         last_received_at = now()
     where message_id = v_message_id
     returning * into v_row;
