@@ -3994,10 +3994,16 @@ function buildMarketIntelligencePanel() {
   const recommendationByUnit = new Map(
     marketIntelligence.recommendations.map((row) => [Number(row.unit_id), row]),
   );
+  const statisticsByUnit = new Map();
+  for (const row of marketIntelligence.statistics || []) {
+    const id = Number(row.unit_id);
+    if (!statisticsByUnit.has(id)) statisticsByUnit.set(id, row);
+  }
   const unitById = new Map(units.map((unit) => [Number(unit.id), unit]));
   const unitIds = [...new Set([
     ...marketIntelligence.recommendations.map((row) => Number(row.unit_id)),
     ...marketIntelligence.predictions.map((row) => Number(row.unit_id)),
+    ...(marketIntelligence.statistics || []).map((row) => Number(row.unit_id)),
   ])].filter((id) => unitById.has(id));
 
   if (!unitIds.length) {
@@ -4029,6 +4035,7 @@ function buildMarketIntelligencePanel() {
     const unit = unitById.get(id);
     const prediction = predictionByUnit.get(id);
     const recommendation = recommendationByUnit.get(id);
+    const statistics = statisticsByUnit.get(id);
     const card = document.createElement("article");
     const trend = prediction?.trend_direction || "STABLE";
     card.className = [
@@ -4099,6 +4106,18 @@ function buildMarketIntelligencePanel() {
     horizon.className = "muted";
     if (prediction) horizon.textContent = (lang === "en" ? "Horizon: " : "Horizonte: ") + prediction.horizon_days + (lang === "en" ? " days" : " días");
     detail.appendChild(horizon);
+    const demand = document.createElement("span");
+    demand.className = "muted";
+    demand.textContent = statistics?.demand_supply_ratio == null
+      ? (lang === "en" ? "Demand/supply: —" : "Demanda/oferta: —")
+      : (lang === "en" ? "Demand/supply: " : "Demanda/oferta: ") + Number(statistics.demand_supply_ratio).toFixed(2);
+    detail.appendChild(demand);
+    const liquidity = document.createElement("span");
+    liquidity.className = "muted";
+    liquidity.textContent = statistics?.liquidity_index == null
+      ? (lang === "en" ? "Liquidity: —" : "Liquidez: —")
+      : (lang === "en" ? "Liquidity: " : "Liquidez: ") + Number(statistics.liquidity_index).toFixed(1) + "%";
+    detail.appendChild(liquidity);
     card.appendChild(detail);
 
     const explanation = document.createElement("p");
