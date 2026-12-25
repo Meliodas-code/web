@@ -3,11 +3,11 @@ from si_core.parser import parse_trade_message
 from si_core.market import calculate_wfl_summary, calculate_market_metrics, classify_trade_recommendation
 from si_core.contracts import validate_reaction_event
 
-A="<:alpha:111>"; B="<:beta:222>"; C="<:gamma:333>"; PLUS="<:plus:444>"; TRAIT="<:trait:666>"
+A="<:alpha:111>"; B="<:beta:222>"; C="<:gamma:333>"; PLUS="<:plus:444>"; TRAIT="<:trait:666>"; FOR="<:for:777>"
 def mappings():
     return [EmojiMapping(A,"UNIT",1,"Alpha",True),EmojiMapping(B,"UNIT",2,"Beta",True),
             EmojiMapping(C,"UNIT",3,"Gamma",True),EmojiMapping(PLUS,"PLUS",display_name="Plus",verified=True),
-            EmojiMapping(TRAIT,"TRAIT",display_name="Trait X",verified=True)]
+            EmojiMapping(TRAIT,"TRAIT",display_name="Trait X",verified=True),\n            EmojiMapping(FOR,"FOR",display_name="For",verified=True)]
 
 def test_parse_offer_and_request():
     r=parse_trade_message(f"{A} {PLUS} {B} FOR {C}",mappings())
@@ -45,3 +45,9 @@ def test_wfl_only_completed_channel():
     try: validate_reaction_event(event)
     except ValueError: pass
     else: raise AssertionError("W/F/L must be restricted to completed-trade channel")
+
+def test_mapped_for_emoji_can_separate_sides():
+    r=parse_trade_message(f"{A} {FOR} {B}",mappings())
+    assert r.parser_status=="PARSED"
+    assert [x["unit_id"] for x in r.offered_items]==[1]
+    assert [x["unit_id"] for x in r.requested_items]==[2]
