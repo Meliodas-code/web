@@ -114,3 +114,8 @@ For each W/F/L reaction-count update, the adapter passes `message_id`, `guild_id
 The existing database CHECK constraints require custom Discord emojis to use `emoji_type='CUSTOM'`, `discord_emoji_id` set, and both `raw_emoji_string` and `normalized_unicode` NULL. The parser therefore resolves custom emoji by Discord ID; it does not depend on the name portion of `<:name:id>`.
 
 For a custom unit emoji, set `semantic_type='UNIT'`, `unit_id` to the matching `units.id`, `display_name` to the unit label, and `is_verified=true`. For a trait, PLUS, FOR or IGNORE custom emoji, use the corresponding `semantic_type`, leave `unit_id` NULL, and verify it. For Unicode emojis, use `emoji_type='UNICODE'` and set both `raw_emoji_string` and `normalized_unicode` to the Unicode emoji. After creating the mapping, set the matching discovery row status to `MAPPED`.
+
+
+## Frontend read integration
+
+The Vite frontend reads active predictions and recommendations plus the latest market statistics through the public Supabase REST API using only `VITE_SUPABASE_ANON_KEY`. It never receives the service-role key. The Predictions page refreshes the AI panel every five minutes and displays only units whose market sample is marked sufficient; the existing local heuristic panel remains below as a fallback. The unit loader preserves `units.id` so backend records can be joined safely without matching names.
