@@ -85,6 +85,8 @@ class SupabaseRepository:
 
         old = existing[0]
         if old.get("content_current") != payload["content_current"]:
+            # The first-seen content is immutable; only content_current changes.
+            payload["content_original"] = old.get("content_original") or payload["content_original"]
             revision = {
                 "message_id": payload["message_id"],
                 "revision_number": int(old.get("edit_count") or 0) + 1,
