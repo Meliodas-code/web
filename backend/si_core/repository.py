@@ -155,13 +155,18 @@ class SupabaseRepository:
         else:
             self.client.table("trades_log").insert(payload).execute()
 
-    def reprocess_message(self, message_id: str) -> ParseResult:
+    def reprocess_message(self, message_id: str, source_kind: str | None = None) -> ParseResult:
         rows = (self.client.table("discord_messages").select("*")
                 .eq("message_id", str(message_id)).limit(1).execute().data)
         if not rows:
             raise ValueError(f"Discord message {message_id} was not found")
         row = rows[0]
-        source_kind = "COMPLETED_TRADE" if row.get("message_type") == "AGREEMENT" else "TRADE_OFFER"
+        # The channel is authoritative. message_type is parser output and may be
+        # UNKNOWN while a completed-trade post awaits manual emoji mapping.
+        if source_kind is None:
+            source_kind = "COMPLETED_TRADE" if row.get("message_type") == "AGREEMENT" else "TRADE_OFFER"
+        if source_kind not in {"TRADE_OFFER", "COMPLETED_TRADE"}:
+            raise ValueError("Unsupported source_kind")
         parsed = parse_trade_message(
             row.get("content_current") or "",
             self.load_verified_emoji_mappings(),
