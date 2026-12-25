@@ -43,6 +43,23 @@ class SorcererIntelligenceService:
             "warnings": parsed.warnings,
         }
 
+    def handle_message_deleted(self, message_id: str, guild_id: str, channel_id: str) -> dict[str, Any]:
+        if str(guild_id) != self.config.guild_id:
+            return {"status": "IGNORED", "reason": "guild_not_configured"}
+        if str(channel_id) not in {self.config.trade_channel_id, self.config.completed_trades_channel_id}:
+            return {"status": "IGNORED", "reason": "channel_not_configured"}
+        self.repository.mark_message_deleted(str(message_id))
+        return {"status": "DELETED_FLAGGED"}
+
+    def reprocess_after_manual_emoji_mapping(self, message_id: str) -> dict[str, Any]:
+        parsed = self.repository.reprocess_message(str(message_id))
+        return {
+            "status": "REVIEW" if parsed.parser_status != "PARSED" else "PROCESSED",
+            "message_type": parsed.message_type,
+            "unknown_emojis": parsed.unknown_emojis,
+            "warnings": parsed.warnings,
+        }
+
     def handle_reaction_snapshot(self, raw_event: dict[str, Any]) -> dict[str, Any]:
         event = validate_reaction_event(raw_event)
         if str(event["channel_id"]) != self.config.completed_trades_channel_id:
