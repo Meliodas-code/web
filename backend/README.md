@@ -119,3 +119,6 @@ For a custom unit emoji, set `semantic_type='UNIT'`, `unit_id` to the matching `
 ## Frontend read integration
 
 The Vite frontend reads active predictions and recommendations plus the latest market statistics through the public Supabase REST API using only `VITE_SUPABASE_ANON_KEY`. It never receives the service-role key. The Predictions page refreshes the AI panel every five minutes and displays only units whose market sample is marked sufficient; the existing local heuristic panel remains below as a fallback. The unit loader preserves `units.id` so backend records can be joined safely without matching names.
+
+
+After manually verifying new emoji mappings, the adapter/operator can call `SorcererIntelligenceService.reprocess_review_queue(limit=200)`. It re-runs non-deleted messages in REVIEW using the latest verified mappings and updates their current parser-version row without duplicating it. Messages that still lack a FOR separator or a recognizable side remain in REVIEW.
