@@ -242,10 +242,11 @@ class SupabaseRepository:
             "unit_id": unit_id, "calculation_date": day, **stats,
         }, on_conflict="unit_id,calculation_date").execute()
 
-        expiry = datetime.combine(
-            date.fromisoformat(day) + timedelta(days=int(forecast["horizon_days"])),
-            datetime.min.time(), tzinfo=timezone.utc
-        ).isoformat()
+        # Expire relative to the actual publication time, not midnight at the
+        # start of the horizon's final date. This keeps the public row active
+        # for the complete horizon even when the daily job runs after 00:00 UTC.
+        issued_at = datetime.now(timezone.utc)
+        expiry = (issued_at + timedelta(days=int(forecast["horizon_days"]))).isoformat()
         prediction_payload = {
             "unit_id": unit_id,
             "trend_direction": forecast["trend_direction"],
