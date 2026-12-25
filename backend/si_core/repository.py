@@ -181,7 +181,7 @@ class SupabaseRepository:
                                forecast: dict[str, Any], calculation_date: str | None = None) -> None:
         """Persist daily aggregates and forecasts. Never writes units.valor."""
         from datetime import date, datetime, timedelta, timezone
-        from .analytics import FORMULA_VERSION, prediction_history_payload, build_market_statistics
+        from .analytics import (FORMULA_VERSION, MIN_MARKET_OBSERVATIONS, prediction_history_payload, build_market_statistics)
 
         day = calculation_date or datetime.now(timezone.utc).date().isoformat()
         next_day = (date.fromisoformat(day) + timedelta(days=1)).isoformat()
@@ -198,7 +198,7 @@ class SupabaseRepository:
             "granularity": "DAILY", "total_offers": offers,
             "total_lookings_for": looking, "unique_users_active": users,
             "confirmed_trades": confirmed, "avg_confidence_score": avg_confidence,
-            "sufficient_data": obs_count >= 10, "formula_version": FORMULA_VERSION,
+            "sufficient_data": obs_count >= MIN_MARKET_OBSERVATIONS, "formula_version": FORMULA_VERSION,
         }, on_conflict="unit_id,period_start,granularity").execute()
 
         stats = build_market_statistics(observation)
