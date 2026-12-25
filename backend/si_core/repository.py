@@ -157,6 +157,22 @@ class SupabaseRepository:
         self.persist_parse(str(message_id), parsed)
         return parsed
 
+
+    def reprocess_review_queue(self, limit: int = 200) -> dict[str, int]:
+        """Re-run messages awaiting manual emoji/format review after mappings change."""
+        rows = (self.client.table("discord_messages").select("message_id")
+            .eq("parser_status", "REVIEW").eq("is_deleted", False)
+            .order("received_at").limit(max(1, min(int(limit), 1000))).execute().data or [])
+        processed = 0
+        still_review = 0
+        for row in rows:
+            result = self.reprocess_message(str(row["message_id"]))
+            if result.parser_status == "PARSED":
+                processed += 1
+            else:
+                still_review += 1
+        return {"scanned": len(rows), "processed": processed, "still_review": still_review}
+
     def mark_message_deleted(self, message_id: str, deleted_at: str | None = None) -> None:
         self.client.table("discord_messages").update({
             "is_deleted": True,
