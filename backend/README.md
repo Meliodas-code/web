@@ -122,3 +122,10 @@ The Vite frontend reads active predictions and recommendations plus the latest m
 
 
 After manually verifying new emoji mappings, the adapter/operator can call `SorcererIntelligenceService.reprocess_review_queue(limit=200)`. It re-runs non-deleted messages in REVIEW using the latest verified mappings and updates their current parser-version row without duplicating it. Messages that still lack a FOR separator or a recognizable side remain in REVIEW.
+
+
+## Event-driven refresh
+
+After each accepted create/edit/delete event, the application service refreshes only the units affected by that message. W/F/L reaction-count updates refresh the units in the corresponding completed-trade post. The incremental worker uses JSONB containment queries against `offered_items` and `requested_items`; the migration adds GIN indexes for these lookups. The Predictions page polls public data every five minutes. The daily job remains as a reconciliation/evaluation pass, not the only update mechanism.
+
+Intraday changes update the active prediction row and create a new `prediction_history.evaluation_revision` only when the forecast actually changes. Repeated delivery of the same event/forecast does not create duplicate history revisions.
