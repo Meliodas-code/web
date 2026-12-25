@@ -1,5 +1,5 @@
 -- Sorcerer Intelligence: semantic emoji mapping, reaction snapshots and idempotency.
--- This migration is committed for review only. It has NOT been executed on Supabase.
+-- Applied to the linked Supabase project as migration sorcerer_intelligence_semantics_wfl.
 
 alter table public.emoji_mapping
   add column if not exists semantic_type text not null default 'UNIT';
