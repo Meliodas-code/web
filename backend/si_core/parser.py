@@ -1,11 +1,13 @@
 from __future__ import annotations
 import re
+import os
 from collections.abc import Iterable
 from .models import EmojiMapping, ParseResult
 
 CUSTOM_EMOJI_RE = re.compile(r"<a?:[A-Za-z0-9_~]+:\d+>")
 FOR_RE = re.compile(r"(?i)(?:^|\s)for(?:\s|$)")
 PLUS_TEXT = {"+", "＋", "➕"}
+DEFAULT_PARSER_VERSION = os.getenv("SI_PARSER_VERSION", "1.0.0")
 
 def _tokens(content: str, mappings: dict[str, EmojiMapping]) -> list[str]:
     found: list[tuple[int, str]] = [(m.start(), m.group(0)) for m in CUSTOM_EMOJI_RE.finditer(content)]
@@ -50,7 +52,7 @@ def _find_for_separator(content: str, mappings: dict[str, EmojiMapping]) -> tupl
 
 def parse_trade_message(content: str, mappings: Iterable[EmojiMapping],
                         source_kind: str = "TRADE_OFFER",
-                        parser_version: str = "1.0.0") -> ParseResult:
+                        parser_version: str = DEFAULT_PARSER_VERSION) -> ParseResult:
     """Parse a listing. It never asserts that an exchange was completed."""
     mapping_by_token = {m.token: m for m in mappings if m.verified}
     tokens = _tokens(content or "", mapping_by_token)
