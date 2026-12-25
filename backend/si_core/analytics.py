@@ -30,12 +30,13 @@ def build_unit_observations(
     trade_rows: list[dict[str, Any]],
     wfl_by_message: dict[str, list[dict[str, Any]]] | None = None,
 ) -> dict[int, dict[str, Any]]:
-    """Aggregate current parser rows by unit; offers/reports are not confirmed executions."""
+    """Aggregate demand from trade-channel OFFERs; keep completed reports separate."""
     wfl_by_message = wfl_by_message or {}
     result: dict[int, dict[str, Any]] = defaultdict(lambda: {
         "offers": 0, "looking_for": 0, "reported_agreements": 0,
         "confirmed_trades": 0, "authors": set(), "wfl": {"W": 0, "F": 0, "L": 0},
-        "source_messages": set(), "confidence_total": 0.0, "confidence_count": 0,
+        "source_messages": set(), "offer_messages": set(),
+        "confidence_total": 0.0, "confidence_count": 0,
     })
 
     for row in trade_rows:
@@ -56,29 +57,33 @@ def build_unit_observations(
         for unit_id in involved:
             bucket = result[unit_id]
             bucket["source_messages"].add(message_id)
-            if author:
-                bucket["authors"].add(str(author))
-            if confidence is not None:
-                bucket["confidence_total"] += max(0.0, min(1.0, float(confidence)))
-                bucket["confidence_count"] += 1
-            if unit_id in offered and trade_type in {"OFFER", "AGREEMENT", "TRADE_CONFIRMED"}:
-                bucket["offers"] += 1
-            if unit_id in requested:
-                bucket["looking_for"] += 1
-            if trade_type == "AGREEMENT":
+
+            if trade_type == "OFFER":
+                bucket["offer_messages"].add(message_id)
+                if author:
+                    bucket["authors"].add(str(author))
+                if confidence is not None:
+                    bucket["confidence_total"] += max(0.0, min(1.0, float(confidence)))
+                    bucket["confidence_count"] += 1
+                if unit_id in offered:
+                    bucket["offers"] += 1
+                if unit_id in requested:
+                    bucket["looking_for"] += 1
+            elif trade_type == "AGREEMENT":
                 bucket["reported_agreements"] += 1
+                for reaction in wfl_by_message.get(message_id, []):
+                    key = str(reaction.get("reaction_key") or reaction.get("key") or "").upper()
+                    if key in {"W", "F", "L"}:
+                        bucket["wfl"][key] += max(
+                            0, int(reaction.get("reaction_count", reaction.get("count", 0)))
+                        )
             elif trade_type == "TRADE_CONFIRMED":
                 bucket["confirmed_trades"] += 1
-
-            for reaction in wfl_by_message.get(message_id, []):
-                key = str(reaction.get("reaction_key") or reaction.get("key") or "").upper()
-                if key in {"W", "F", "L"}:
-                    bucket["wfl"][key] += max(0, int(reaction.get("reaction_count", reaction.get("count", 0))))
 
     clean: dict[int, dict[str, Any]] = {}
     for unit_id, bucket in result.items():
         bucket["unique_users"] = len(bucket["authors"])
-        bucket["observation_count"] = len(bucket["source_messages"])
+        bucket["observation_count"] = len(bucket["offer_messages"])
         bucket["avg_parser_confidence"] = (
             bucket["confidence_total"] / bucket["confidence_count"]
             if bucket["confidence_count"] else 0.0
@@ -88,6 +93,7 @@ def build_unit_observations(
         )
         bucket["authors"] = sorted(bucket["authors"])
         bucket["source_messages"] = sorted(bucket["source_messages"])
+        bucket["offer_messages"] = sorted(bucket["offer_messages"])
         clean[unit_id] = dict(bucket)
     return clean
 
