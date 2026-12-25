@@ -3,8 +3,8 @@ import re
 from collections.abc import Iterable
 from .models import EmojiMapping, ParseResult
 
-CUSTOM_EMOJI_RE = re.compile(r"<a?:[A-Za-z0-9_~]+:\d+>")
-FOR_RE = re.compile(r"(?i)(?:^|\s)for(?:\s|$)")
+CUSTOM_EMOJI_RE = re.compile(r"<a?:[A-Za-z0-9_~]+:\\d+>")
+FOR_RE = re.compile(r"(?i)(?:^|\\s)for(?:\\s|$)")
 PLUS_TEXT = {"+", "＋", "➕"}
 
 def _tokens(content: str, mappings: dict[str, EmojiMapping]) -> list[str]:
@@ -24,7 +24,7 @@ def _tokens(content: str, mappings: dict[str, EmojiMapping]) -> list[str]:
 def parse_trade_message(content: str, mappings: Iterable[EmojiMapping],
                         source_kind: str = "TRADE_OFFER",
                         parser_version: str = "1.0.0") -> ParseResult:
-    """Parse a listing; it never asserts that an exchange was completed."""
+    """Parse a listing. It never asserts that an exchange was completed."""
     mapping_by_token = {m.token: m for m in mappings if m.verified}
     tokens = _tokens(content or "", mapping_by_token)
     unknown = sorted({t for t in tokens if CUSTOM_EMOJI_RE.fullmatch(t) and t not in mapping_by_token})
@@ -47,12 +47,17 @@ def parse_trade_message(content: str, mappings: Iterable[EmojiMapping],
             if m is None:
                 continue
             if m.emoji_type == "TRAIT":
-                pending_traits.append(m.display_name or token)
+                trait = m.display_name or token
+                if items:
+                    items[-1]["traits"].append(trait)
+                else:
+                    pending_traits.append(trait)
             elif m.emoji_type == "UNIT":
                 if m.unit_id is None:
                     warnings.append(f"El emoji de unidad {token} no tiene unit_id.")
                     continue
-                items.append({"unit_id": m.unit_id, "name": m.display_name, "traits": pending_traits})
+                items.append({"unit_id": m.unit_id, "name": m.display_name,
+                              "traits": pending_traits})
                 pending_traits = []
         if pending_traits:
             warnings.append(f"Rasgo(s) sin unidad asociada en el lado {side_name}: {', '.join(pending_traits)}")
@@ -68,6 +73,7 @@ def parse_trade_message(content: str, mappings: Iterable[EmojiMapping],
         warnings.append("Hay emojis personalizados sin identificar; requieren revisión manual.")
     status = "NEEDS_REVIEW" if unknown or not split or not offered or not requested or warnings else "PARSED"
     confidence = 1.0 if status == "PARSED" else max(0.0, 0.65 - 0.12 * len(unknown) - 0.1 * len(warnings))
-    msg_type = "TRADE_OFFER" if source_kind == "TRADE_OFFER" else "TRADE_REPORTED"
+    # Values are restricted to the database CHECK constraints.
+    msg_type = "AGREEMENT" if source_kind == "COMPLETED_TRADE" else "OFFER"
     return ParseResult(msg_type, status, round(confidence, 3), offered, requested,
                        unknown, warnings, parser_version)
