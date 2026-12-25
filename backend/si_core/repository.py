@@ -13,6 +13,18 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _unit_ids(row: dict[str, Any], key: str) -> set[int]:
+    items = row.get(key) or []
+    found: set[int] = set()
+    if isinstance(items, list):
+        for item in items:
+            try:
+                found.add(int(item["unit_id"]))
+            except (KeyError, TypeError, ValueError):
+                continue
+    return found
+
+
 def _custom_parts(token: str) -> tuple[str | None, str | None]:
     # Discord format: <:name:id> or <a:name:id>
     if token.startswith("<") and token.endswith(">") and ":" in token:
