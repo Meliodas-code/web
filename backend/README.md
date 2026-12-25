@@ -86,3 +86,7 @@ retries up to three times. Both functions are `SECURITY INVOKER`; execution is
 granted only to `service_role`. Apply
 `20261225210000_sorcerer_message_atomicity.sql` before deploying this backend
 revision. No frontend or public role calls these RPCs.
+
+
+### Atomic unknown-emoji discovery (migration pending)
+Unknown emoji observations are written through `si_record_unknown_emoji(...)`, not a client-side SELECT/INSERT/UPDATE sequence. PostgreSQL locks the discovery row and stores a unique `(discovery_id, message_id)` observation, so duplicate Discord deliveries and concurrent messages cannot double-count the same pair. Existing `sample_message_ids` are backfilled into the observation table; the display sample remains capped at 100 IDs. Apply `20261226003000_sorcerer_emoji_discovery_atomicity.sql` before deploying this repository revision. Until then, this backend revision must not be started against Supabase.
