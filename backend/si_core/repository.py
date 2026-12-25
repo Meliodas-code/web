@@ -176,6 +176,99 @@ class SupabaseRepository:
             "captured_at": _utc_now(),
         }).execute()
 
+
+    def persist_unit_analytics(self, unit: dict[str, Any], observation: dict[str, Any],
+                               forecast: dict[str, Any], calculation_date: str | None = None) -> None:
+        """Persist daily aggregates and forecasts. Never writes units.valor."""
+        from datetime import date, datetime, timedelta, timezone
+        from .analytics import FORMULA_VERSION, prediction_history_payload, build_market_statistics
+
+        day = calculation_date or datetime.now(timezone.utc).date().isoformat()
+        next_day = (date.fromisoformat(day) + timedelta(days=1)).isoformat()
+        unit_id = int(unit["id"])
+        offers = int(observation.get("offers", 0))
+        looking = int(observation.get("looking_for", 0))
+        confirmed = int(observation.get("confirmed_trades", 0))
+        users = int(observation.get("unique_users", 0))
+        obs_count = int(observation.get("observation_count", 0))
+        avg_confidence = float(observation.get("avg_parser_confidence", 0.0))
+
+        self.client.table("market_history").upsert({
+            "unit_id": unit_id, "period_start": day, "period_end": day,
+            "granularity": "DAILY", "total_offers": offers,
+            "total_lookings_for": looking, "unique_users_active": users,
+            "confirmed_trades": confirmed, "avg_confidence_score": avg_confidence,
+            "sufficient_data": obs_count >= 10, "formula_version": FORMULA_VERSION,
+        }, on_conflict="unit_id,period_start,granularity").execute()
+
+        stats = build_market_statistics(observation)
+        self.client.table("market_statistics").upsert({
+            "unit_id": unit_id, "calculation_date": day, **stats,
+        }, on_conflict="unit_id,calculation_date").execute()
+
+        expiry = datetime.combine(
+            date.fromisoformat(day) + timedelta(days=int(forecast["horizon_days"])),
+            datetime.min.time(), tzinfo=timezone.utc
+        ).isoformat()
+        prediction_payload = {
+            "unit_id": unit_id,
+            "trend_direction": forecast["trend_direction"],
+            "estimated_value": int(forecast["estimated_value"]),
+            "confidence_score": float(forecast["confidence_score"]),
+            "horizon_days": int(forecast["horizon_days"]),
+            "model_version": forecast["model_version"],
+            "reasoning": forecast["reasoning"],
+            "sufficient_data": bool(forecast["sufficient_data"]),
+            "is_active": True, "expires_at": expiry,
+        }
+        same_day = (self.client.table("predictions").select("id")
+            .eq("unit_id", unit_id).eq("model_version", forecast["model_version"])
+            .gte("created_at", day + "T00:00:00+00:00")
+            .lt("created_at", next_day + "T00:00:00+00:00")
+            .limit(1).execute().data)
+        self.client.table("predictions").update({"is_active": False}).eq(
+            "unit_id", unit_id).eq("is_active", True).execute()
+        if same_day:
+            prediction = self.client.table("predictions").update(prediction_payload).eq(
+                "id", same_day[0]["id"]).execute().data[0]
+        else:
+            prediction = self.client.table("predictions").insert(prediction_payload).execute().data[0]
+
+        history_payload = prediction_history_payload(
+            forecast, str(unit.get("nombre") or unit.get("nombre_en") or unit_id)
+        )
+        history_payload["prediction_id"] = prediction["id"]
+        history_exists = (self.client.table("prediction_history").select("id")
+            .eq("prediction_id", prediction["id"]).eq("evaluation_revision", 1)
+            .limit(1).execute().data)
+        if history_exists:
+            self.client.table("prediction_history").update(history_payload).eq(
+                "id", history_exists[0]["id"]).execute()
+        else:
+            self.client.table("prediction_history").insert(history_payload).execute()
+
+        recommendation = forecast["recommendation"]
+        recommendation_payload = {
+            "unit_id": unit_id, "action": recommendation["action"],
+            "explanation": recommendation["explanation"],
+            "confidence": float(recommendation["confidence"]),
+            "sufficient_data": bool(forecast["sufficient_data"]),
+            "model_version": forecast["model_version"],
+            "is_active": True, "expires_at": expiry,
+        }
+        same_day_recommendation = (self.client.table("trade_recommendations").select("id")
+            .eq("unit_id", unit_id).eq("model_version", forecast["model_version"])
+            .gte("created_at", day + "T00:00:00+00:00")
+            .lt("created_at", next_day + "T00:00:00+00:00")
+            .limit(1).execute().data)
+        self.client.table("trade_recommendations").update({"is_active": False}).eq(
+            "unit_id", unit_id).eq("is_active", True).execute()
+        if same_day_recommendation:
+            self.client.table("trade_recommendations").update(recommendation_payload).eq(
+                "id", same_day_recommendation[0]["id"]).execute()
+        else:
+            self.client.table("trade_recommendations").insert(recommendation_payload).execute()
+
     def process_message(self, event: dict[str, Any], source_kind: str) -> ParseResult:
         saved = self.save_message(event)
         mappings = self.load_verified_emoji_mappings()
