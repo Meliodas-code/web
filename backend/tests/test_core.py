@@ -38,7 +38,7 @@ def test_insufficient_market_sample_no_recommendation():
     assert r["status"]=="INSUFFICIENT_SAMPLE" and r["recommendation"]=="NO_RECOMMENDATION"
 
 def test_recommendation_conservative():
-    assert classify_trade_recommendation(100,120,1.4,.9,True)["action"]=="OBTAIN"
+    assert classify_trade_recommendation(100,120,1.4,.9,True)["action"]=="ACQUIRE"
 
 def test_wfl_only_completed_channel():
     event={"message_id":"1","channel_id":"2","emoji_key":"W","count":1,"is_completed_trade_channel":False}
