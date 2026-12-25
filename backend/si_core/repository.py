@@ -111,7 +111,7 @@ class SupabaseRepository:
                 payload = {
                     "emoji_type": "CUSTOM" if emoji_id else "UNICODE",
                     "discord_emoji_id": emoji_id,
-                    "raw_emoji_string": None,
+                    "raw_emoji_string": None if emoji_id else token,
                     "normalized_unicode": unicode_token if not emoji_id else None,
                     "sample_message_ids": [message_id],
                     "status": "UNMAPPED",
