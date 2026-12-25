@@ -3988,11 +3988,13 @@ function buildMarketIntelligencePanel() {
     panel.appendChild(error);
   }
 
+  const publishablePredictions = marketIntelligence.predictions.filter((row) => row.sufficient_data);
+  const publishableRecommendations = marketIntelligence.recommendations.filter((row) => row.sufficient_data);
   const predictionByUnit = new Map(
-    marketIntelligence.predictions.map((row) => [Number(row.unit_id), row]),
+    publishablePredictions.map((row) => [Number(row.unit_id), row]),
   );
   const recommendationByUnit = new Map(
-    marketIntelligence.recommendations.map((row) => [Number(row.unit_id), row]),
+    publishableRecommendations.map((row) => [Number(row.unit_id), row]),
   );
   const statisticsByUnit = new Map();
   for (const row of marketIntelligence.statistics || []) {
@@ -4001,17 +4003,16 @@ function buildMarketIntelligencePanel() {
   }
   const unitById = new Map(units.map((unit) => [Number(unit.id), unit]));
   const unitIds = [...new Set([
-    ...marketIntelligence.recommendations.map((row) => Number(row.unit_id)),
-    ...marketIntelligence.predictions.map((row) => Number(row.unit_id)),
-    ...(marketIntelligence.statistics || []).map((row) => Number(row.unit_id)),
+    ...publishableRecommendations.map((row) => Number(row.unit_id)),
+    ...publishablePredictions.map((row) => Number(row.unit_id)),
   ])].filter((id) => unitById.has(id));
 
   if (!unitIds.length) {
     const empty = document.createElement("p");
     empty.className = "muted";
     empty.textContent = lang === "en"
-      ? "No AI recommendations have been published yet. The existing local trend panel remains available below."
-      : "Todavía no hay recomendaciones de IA publicadas. El panel de tendencias local sigue disponible debajo.";
+      ? "No units have enough observations for a reliable AI signal yet. The existing local trend panel remains available below."
+      : "Todavía no hay unidades con suficientes observaciones para una señal fiable de IA. El panel de tendencias local sigue disponible debajo.";
     panel.appendChild(empty);
     return panel;
   }
