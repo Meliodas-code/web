@@ -38,14 +38,23 @@ def run_daily_analytics(repository: SupabaseRepository) -> dict[str, Any]:
     })
 
     author_by_message: dict[str, str] = {}
+    active_message_ids: set[str] = set()
     for offset in range(0, len(message_ids), 100):
         batch = message_ids[offset:offset + 100]
         messages = client.table("discord_messages").select(
-            "message_id,author_discord_id"
+            "message_id,author_discord_id,is_deleted"
         ).in_("message_id", batch).execute().data or []
         for message in messages:
-            author_by_message[str(message["message_id"])] = str(message.get("author_discord_id") or "")
+            message_id = str(message["message_id"])
+            author_by_message[message_id] = str(message.get("author_discord_id") or "")
+            if not message.get("is_deleted", False):
+                active_message_ids.add(message_id)
 
+    trades = [
+        row for row in trades
+        if row.get("discord_message_id")
+        and str(row["discord_message_id"]) in active_message_ids
+    ]
     for row in trades:
         row["author_discord_id"] = author_by_message.get(str(row.get("discord_message_id")), "")
 
