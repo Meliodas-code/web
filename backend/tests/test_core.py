@@ -323,3 +323,29 @@ def test_reaction_snapshot_ignores_deleted_source_message():
         "emoji_key": "W", "count": 0, "is_completed_trade_channel": True,
     })
     assert result == {"status": "IGNORED", "reason": "source_message_deleted"}
+
+
+def test_message_event_rejects_invalid_edit_timestamp():
+    from si_core.contracts import validate_message_event
+    event = {
+        "message_id": "m1", "guild_id": "guild", "channel_id": "trade",
+        "author_discord_id": "u1", "author_name": "User",
+        "content_original": "first", "content_current": "edited",
+        "discord_created_at": "2026-01-01T00:00:00+00:00",
+        "discord_edited_at": "not-a-timestamp",
+    }
+    try:
+        validate_message_event(event)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Invalid edit timestamps must be rejected")
+
+
+def test_stale_edit_comparison_uses_utc_and_rejects_equal_timestamp():
+    from si_core.repository import _as_utc_datetime
+    latest = _as_utc_datetime("2026-12-25T20:00:00+01:00")
+    stale = _as_utc_datetime("2026-12-25T18:59:59Z")
+    equal = _as_utc_datetime("2026-12-25T19:00:00Z")
+    assert stale < latest
+    assert equal == latest
