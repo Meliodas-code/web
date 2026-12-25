@@ -94,7 +94,7 @@ The adapter must normalize the server's actual W/F/L reaction emoji names/IDs to
 
 Unknown emojis are recorded automatically and messages remain in REVIEW. The owner maps the emoji in Supabase and marks the mapping verified. The bot must not guess meanings or silently substitute a unit.
 
-Unknown emoji logging is atomic in the backend via `si_record_unknown_emoji`. Apply migration `20261226003000_sorcerer_emoji_discovery_atomicity.sql` before starting the backend revision that uses this RPC. The RPC and observation table are restricted to `service_role`; the bot adapter must not call them directly.
+Unknown emoji logging is atomic in the backend via `si_record_unknown_emoji`. Migration `20261226003000_sorcerer_emoji_discovery_atomicity.sql` has been applied to the linked Supabase project and verified. The RPC and observation table are restricted to `service_role`; the bot adapter must not call them directly.
 
 After manual mapping changes, call:
 
@@ -146,6 +146,8 @@ The bot needs View Channel, Read Message History and access to the configured ch
   If an edit lands while parsing, the core reloads the latest persisted body
   and retries. If it cannot stabilize after three attempts, it returns
   `RETRY`; the adapter should enqueue/retry that message event.
-- Apply migration `20261225210000_sorcerer_message_atomicity.sql` before
-  starting this backend version. The RPCs are invoker-security functions and
-  executable only by `service_role`; never expose that key to the browser.
+- Migrations `20261225210000_sorcerer_message_atomicity.sql` and
+  `20261226003000_sorcerer_emoji_discovery_atomicity.sql` are applied and
+  verified in the linked Supabase project. The RPCs are invoker-security
+  functions and executable only by `service_role`; never expose that key to
+  the browser.
