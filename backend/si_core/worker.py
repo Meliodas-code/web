@@ -149,7 +149,7 @@ def run_daily_analytics(repository: SupabaseRepository) -> dict[str, Any]:
     for offset in range(0, len(message_ids), 100):
         batch = message_ids[offset:offset + 100]
         messages = client.table("discord_messages").select(
-            "message_id,author_discord_id,is_deleted"
+            "message_id,author_discord_id,is_deleted,parser_status"
         ).in_("message_id", batch).execute().data or []
         for message in messages:
             message_id = str(message["message_id"])
