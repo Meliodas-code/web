@@ -3,8 +3,8 @@ import re
 from collections.abc import Iterable
 from .models import EmojiMapping, ParseResult
 
-CUSTOM_EMOJI_RE = re.compile(r"<a?:[A-Za-z0-9_~]+:\\d+>")
-FOR_RE = re.compile(r"(?i)(?:^|\\s)for(?:\\s|$)")
+CUSTOM_EMOJI_RE = re.compile(r"<a?:[A-Za-z0-9_~]+:\d+>")
+FOR_RE = re.compile(r"(?i)(?:^|\s)for(?:\s|$)")
 PLUS_TEXT = {"+", "＋", "➕"}
 
 def _tokens(content: str, mappings: dict[str, EmojiMapping]) -> list[str]:
@@ -73,7 +73,6 @@ def parse_trade_message(content: str, mappings: Iterable[EmojiMapping],
         warnings.append("Hay emojis personalizados sin identificar; requieren revisión manual.")
     status = "NEEDS_REVIEW" if unknown or not split or not offered or not requested or warnings else "PARSED"
     confidence = 1.0 if status == "PARSED" else max(0.0, 0.65 - 0.12 * len(unknown) - 0.1 * len(warnings))
-    # Values are restricted to the database CHECK constraints.
     msg_type = "AGREEMENT" if source_kind == "COMPLETED_TRADE" else "OFFER"
     return ParseResult(msg_type, status, round(confidence, 3), offered, requested,
                        unknown, warnings, parser_version)
