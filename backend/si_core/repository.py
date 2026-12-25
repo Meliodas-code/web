@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable
 
 from supabase import Client
@@ -11,6 +11,14 @@ from .parser import parse_trade_message
 
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _prediction_expiry(horizon_days: int, issued_at: datetime | None = None) -> str:
+    """Return expiry exactly horizon_days after the UTC publication timestamp."""
+    issued = issued_at or datetime.now(timezone.utc)
+    if issued.tzinfo is None:
+        issued = issued.replace(tzinfo=timezone.utc)
+    return (issued.astimezone(timezone.utc) + timedelta(days=int(horizon_days))).isoformat()
 
 
 def _as_utc_datetime(value: Any) -> datetime | None:
@@ -246,7 +254,7 @@ class SupabaseRepository:
         # start of the horizon's final date. This keeps the public row active
         # for the complete horizon even when the daily job runs after 00:00 UTC.
         issued_at = datetime.now(timezone.utc)
-        expiry = (issued_at + timedelta(days=int(forecast["horizon_days"]))).isoformat()
+        expiry = _prediction_expiry(int(forecast["horizon_days"]), issued_at)
         prediction_payload = {
             "unit_id": unit_id,
             "trend_direction": forecast["trend_direction"],
