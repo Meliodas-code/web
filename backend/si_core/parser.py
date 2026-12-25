@@ -21,6 +21,19 @@ def _tokens(content: str, mappings: dict[str, EmojiMapping]) -> list[str]:
             start = pos + len(token)
     return [token for _, token in sorted(found, key=lambda x: x[0])]
 
+def _find_for_separator(content: str, mappings: dict[str, EmojiMapping]) -> tuple[int, int] | None:
+    candidates: list[tuple[int, int]] = []
+    text_match = FOR_RE.search(content or "")
+    if text_match:
+        candidates.append((text_match.start(), text_match.end()))
+    for token, mapping in mappings.items():
+        if mapping.emoji_type != "FOR":
+            continue
+        pos = content.find(token)
+        if pos >= 0:
+            candidates.append((pos, pos + len(token)))
+    return min(candidates, key=lambda pair: pair[0]) if candidates else None
+
 def parse_trade_message(content: str, mappings: Iterable[EmojiMapping],
                         source_kind: str = "TRADE_OFFER",
                         parser_version: str = "1.0.0") -> ParseResult:
@@ -28,11 +41,11 @@ def parse_trade_message(content: str, mappings: Iterable[EmojiMapping],
     mapping_by_token = {m.token: m for m in mappings if m.verified}
     tokens = _tokens(content or "", mapping_by_token)
     unknown = sorted({t for t in tokens if CUSTOM_EMOJI_RE.fullmatch(t) and t not in mapping_by_token})
-    split = FOR_RE.search(content or "")
+    split = _find_for_separator(content or "", mapping_by_token)
     warnings: list[str] = []
     if split:
-        left_tokens = _tokens(content[:split.start()], mapping_by_token)
-        right_tokens = _tokens(content[split.end():], mapping_by_token)
+        left_tokens = _tokens(content[:split[0]], mapping_by_token)
+        right_tokens = _tokens(content[split[1]:], mapping_by_token)
     else:
         left_tokens, right_tokens = [], []
         warnings.append("No se encontró el separador FOR; no se puede distinguir lo ofrecido de lo solicitado.")
