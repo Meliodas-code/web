@@ -5,12 +5,15 @@ from collections.abc import Iterable
 from .models import EmojiMapping, ParseResult
 
 CUSTOM_EMOJI_RE = re.compile(r"<a?:[A-Za-z0-9_~]+:\d+>")
+UNICODE_EMOJI_RE = re.compile(r"(?:[\U0001F1E6-\U0001F1FF]{2}|[\U0001F300-\U0001FAFF]|[\u2600-\u27BF])(?:\uFE0F|\uFE0E)?(?:[\U0001F3FB-\U0001F3FF])?(?:\u200D(?:[\U0001F300-\U0001FAFF]|[\u2600-\u27BF])(?:\uFE0F)?(?:[\U0001F3FB-\U0001F3FF])?)*(?:\u20E3)?")
 FOR_RE = re.compile(r"(?i)(?:^|\s)for(?:\s|$)")
 PLUS_TEXT = {"+", "＋", "➕"}
 DEFAULT_PARSER_VERSION = os.getenv("SI_PARSER_VERSION", "1.0.0")
 
 def _tokens(content: str, mappings: dict[str, EmojiMapping]) -> list[str]:
     found: list[tuple[int, str]] = [(m.start(), m.group(0)) for m in CUSTOM_EMOJI_RE.finditer(content)]
+    found.extend((m.start(), m.group(0)) for m in UNICODE_EMOJI_RE.finditer(content))
+    found.extend((content.find(token), token) for token in PLUS_TEXT if token in content)
     for token in mappings:
         if token.startswith("<") or token.isdigit():
             continue
@@ -21,7 +24,7 @@ def _tokens(content: str, mappings: dict[str, EmojiMapping]) -> list[str]:
                 break
             found.append((pos, token))
             start = pos + len(token)
-    return [token for _, token in sorted(found, key=lambda x: x[0])]
+    return [token for _, token in sorted(set(found), key=lambda x: x[0])]
 
 def _mapping_for_token(token: str, mappings: dict[str, EmojiMapping]) -> EmojiMapping | None:
     mapped = mappings.get(token)
@@ -56,7 +59,13 @@ def parse_trade_message(content: str, mappings: Iterable[EmojiMapping],
     """Parse a listing. It never asserts that an exchange was completed."""
     mapping_by_token = {m.token: m for m in mappings if m.verified}
     tokens = _tokens(content or "", mapping_by_token)
-    unknown = sorted({t for t in tokens if CUSTOM_EMOJI_RE.fullmatch(t) and _mapping_for_token(t, mapping_by_token) is None})
+    unknown = sorted({
+        t for t in tokens
+        if (
+            (CUSTOM_EMOJI_RE.fullmatch(t) and _mapping_for_token(t, mapping_by_token) is None)
+            or (UNICODE_EMOJI_RE.fullmatch(t) and t not in mapping_by_token and t not in PLUS_TEXT)
+        )
+    })
     split = _find_for_separator(content or "", mapping_by_token)
     warnings: list[str] = []
     if split:
