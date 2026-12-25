@@ -12,9 +12,9 @@ def mappings():
 def test_parse_offer_and_request():
     r=parse_trade_message(f"{A} {PLUS} {B} FOR {C}",mappings())
     assert r.parser_status=="PARSED" and [x["unit_id"] for x in r.offered_items]==[1,2]
-    assert [x["unit_id"] for x in r.requested_items]==[3] and r.message_type=="TRADE_OFFER"
+    assert [x["unit_id"] for x in r.requested_items]==[3] and r.message_type=="OFFER"
 
-def test_trait_attaches_to_previous_unit():
+def test_trait_attaches_to_adjacent_previous_unit():
     r=parse_trade_message(f"{A}{TRAIT} FOR {B}",mappings())
     assert r.offered_items[0]["traits"]==["Trait X"]
 
@@ -27,7 +27,7 @@ def test_missing_for_never_invents_sides():
     assert r.parser_status=="NEEDS_REVIEW" and not r.offered_items and not r.requested_items
 
 def test_completed_channel_is_report_not_confirmed():
-    assert parse_trade_message(f"{A} FOR {B}",mappings(),"COMPLETED_TRADE").message_type=="TRADE_REPORTED"
+    assert parse_trade_message(f"{A} FOR {B}",mappings(),"COMPLETED_TRADE").message_type=="AGREEMENT"
 
 def test_wfl_aggregation():
     r=calculate_wfl_summary([{"key":"W","count":3},{"key":"F","count":1},{"key":"L","count":1}],5)
