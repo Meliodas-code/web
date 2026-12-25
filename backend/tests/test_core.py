@@ -210,3 +210,55 @@ def test_source_kind_is_preserved_from_original_channel():
         pass
     else:
         raise AssertionError("Unconfigured channels must not be reprocessed")
+
+
+def test_review_queue_reprocesses_completed_channel_as_agreement_source():
+    class Query:
+        def __init__(self):
+            self.filters = {}
+        def select(self, *_args):
+            return self
+        def eq(self, key, value):
+            self.filters[key] = value
+            return self
+        def order(self, *_args, **_kwargs):
+            return self
+        def limit(self, *_args):
+            return self
+        def execute(self):
+            return type("Response", (), {"data": [{
+                "message_id": "completed-message",
+                "channel_id": "completed",
+            }]})()
+
+    class Client:
+        def table(self, name):
+            assert name == "discord_messages"
+            return Query()
+
+    class Repository:
+        client = Client()
+        def __init__(self):
+            self.reprocessed = []
+        def get_unit_ids_for_message(self, _message_id):
+            return set()
+        def reprocess_message(self, message_id, source_kind=None):
+            self.reprocessed.append((message_id, source_kind))
+            return type("Parsed", (), {
+                "parser_status": "PARSED",
+                "offered_items": [],
+                "requested_items": [],
+            })()
+
+    repository = Repository()
+    service = SorcererIntelligenceService(
+        repository,
+        type("Config", (), {
+            "guild_id": "guild",
+            "trade_channel_id": "trade",
+            "completed_trades_channel_id": "completed",
+        })(),
+    )
+    result = service.reprocess_review_queue(limit=10)
+    assert result == {"scanned": 1, "processed": 1, "still_review": 0}
+    assert repository.reprocessed == [("completed-message", "COMPLETED_TRADE")]
