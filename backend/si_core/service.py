@@ -60,9 +60,21 @@ class SorcererIntelligenceService:
             run_incremental_analytics_for_units(self.repository, affected_unit_ids)
         return {"status": "DELETED_FLAGGED"}
 
+    def _source_kind_for_channel(self, channel_id: str) -> str:
+        if str(channel_id) == self.config.trade_channel_id:
+            return "TRADE_OFFER"
+        if str(channel_id) == self.config.completed_trades_channel_id:
+            return "COMPLETED_TRADE"
+        raise ValueError("Message channel is not configured for Sorcerer Intelligence")
+
     def reprocess_after_manual_emoji_mapping(self, message_id: str) -> dict[str, Any]:
-        affected_unit_ids = self.repository.get_unit_ids_for_message(str(message_id))
-        parsed = self.repository.reprocess_message(str(message_id))
+        rows = (self.repository.client.table("discord_messages").select("channel_id")
+            .eq("message_id", str(message_id)).limit(1).execute().data or [])
+        if not rows:
+            raise ValueError(f"Discord message {message_id} was not found")
+        source_kind = self._source_kind_for_channel(str(rows[0]["channel_id"]))
+        affected_unit_ids = self.repository.get_unit_ids_for_message(message_id)
+        parsed = self.repository.reprocess_message(message_id, source_kind=source_kind)
         affected_unit_ids.update(item["unit_id"] for item in parsed.offered_items + parsed.requested_items)
         if affected_unit_ids:
             run_incremental_analytics_for_units(self.repository, affected_unit_ids)
@@ -74,19 +86,25 @@ class SorcererIntelligenceService:
         }
 
     def reprocess_review_queue(self, limit: int = 200) -> dict[str, int]:
-        rows = (self.repository.client.table("discord_messages").select("message_id")
+        rows = (self.repository.client.table("discord_messages").select("message_id,channel_id")
             .eq("parser_status", "REVIEW").eq("is_deleted", False)
             .order("received_at").limit(max(1, min(int(limit), 1000))).execute().data or [])
         affected_unit_ids: set[int] = set()
-        message_ids = [str(row["message_id"]) for row in rows]
-        for message_id in message_ids:
+        processed = 0
+        still_review = 0
+        for row in rows:
+            message_id = str(row["message_id"])
             affected_unit_ids.update(self.repository.get_unit_ids_for_message(message_id))
-        result = self.repository.reprocess_review_queue(limit=limit)
-        for message_id in message_ids:
-            affected_unit_ids.update(self.repository.get_unit_ids_for_message(message_id))
+            source_kind = self._source_kind_for_channel(str(row["channel_id"]))
+            parsed = self.repository.reprocess_message(message_id, source_kind=source_kind)
+            affected_unit_ids.update(item["unit_id"] for item in parsed.offered_items + parsed.requested_items)
+            if parsed.parser_status == "PARSED":
+                processed += 1
+            else:
+                still_review += 1
         if affected_unit_ids:
             run_incremental_analytics_for_units(self.repository, affected_unit_ids)
-        return result
+        return {"scanned": len(rows), "processed": processed, "still_review": still_review}
 
     def handle_reaction_snapshot(self, raw_event: dict[str, Any]) -> dict[str, Any]:
         event = validate_reaction_event(raw_event)
