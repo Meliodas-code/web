@@ -71,60 +71,17 @@ class SupabaseRepository:
         return result
 
     def save_message(self, event: dict[str, Any]) -> dict[str, Any]:
-        existing = (self.client.table("discord_messages").select("*")
-                    .eq("message_id", event["message_id"]).limit(1).execute().data)
-        now = _utc_now()
-        payload = {
-            "message_id": str(event["message_id"]),
-            "guild_id": str(event["guild_id"]) if event.get("guild_id") else None,
-            "channel_id": str(event["channel_id"]),
-            "author_discord_id": str(event["author_discord_id"]),
-            "author_name": event.get("author_name") or "",
-            "content_original": event.get("content_original", event.get("content_current", "")),
-            "content_current": event.get("content_current", ""),
-            "discord_created_at": event["discord_created_at"],
-            "discord_edited_at": event.get("discord_edited_at"),
-            "last_received_at": now,
-            "message_type": event.get("message_type", "UNKNOWN"),
-        }
-        if not existing:
-            payload["received_at"] = now
-            payload["parser_status"] = "PENDING"
-            return self.client.table("discord_messages").insert(payload).execute().data[0]
-
-        old = existing[0]
-        # Discord can deliver an older cached edit after a newer edit or delete.
-        # Never let that stale event overwrite the latest stored body.
-        if old.get("is_deleted", False):
-            return old
-        old_edited_at = _as_utc_datetime(old.get("discord_edited_at"))
-        incoming_edited_at = _as_utc_datetime(event.get("discord_edited_at"))
-        if old_edited_at and (
-            incoming_edited_at is None or incoming_edited_at <= old_edited_at
-        ) and old.get("content_current") != payload["content_current"]:
-            self.client.table("discord_messages").update({
-                "last_received_at": now
-            }).eq("message_id", payload["message_id"]).execute()
-            return old
-
-        if old.get("content_current") != payload["content_current"]:
-            # The first-seen content is immutable; only content_current changes.
-            payload["content_original"] = old.get("content_original") or payload["content_original"]
-            revision = {
-                "message_id": payload["message_id"],
-                "revision_number": int(old.get("edit_count") or 0) + 1,
-                "content_text": old.get("content_current") or "",
-                "discord_edited_at": event.get("discord_edited_at"),
-            }
-            self.client.table("message_revisions").insert(revision).execute()
-            payload["edit_count"] = revision["revision_number"]
-            payload["parser_status"] = "PENDING"
-        else:
-            # Duplicate gateway delivery: update receipt time only, do not create a revision.
-            payload = {"last_received_at": now}
-        return (self.client.table("discord_messages").update(payload)
-                .eq("message_id", payload.get("message_id", old["message_id"]))
-                .execute().data[0])
+        """Serialize message creation/edits in PostgreSQL under a row lock."""
+        response = self.client.rpc(
+            "si_save_discord_message", {"p_event": event}
+        ).execute().data
+        if isinstance(response, list):
+            response = response[0] if response else None
+        if not isinstance(response, dict) or not isinstance(response.get("message"), dict):
+            raise RuntimeError("si_save_discord_message returned an invalid response")
+        message = dict(response["message"])
+        message["_si_write_status"] = response.get("status", "UNKNOWN")
+        return message
 
     def record_unknown_emojis(self, tokens: Iterable[str], message_id: str) -> None:
         for token in set(tokens):
@@ -155,51 +112,72 @@ class SupabaseRepository:
                 }
                 self.client.table("emoji_discovery_log").insert(payload).execute()
 
-    def persist_parse(self, message_id: str, result: ParseResult) -> None:
+    def persist_parse(self, message_id: str, result: ParseResult,
+                      expected_edit_count: int) -> str:
+        """Atomically persist parser metadata and its current trades_log row."""
         parser_status = "PROCESSED" if result.parser_status == "PARSED" else "REVIEW"
-        self.client.table("discord_messages").update({
-            "message_type": result.message_type,
-            "parser_status": parser_status,
-            "parser_confidence": result.confidence,
-            "parser_version": result.parser_version,
-        }).eq("message_id", str(message_id)).execute()
+        response = self.client.rpc("si_persist_message_parse", {
+            "p_message_id": str(message_id),
+            "p_expected_edit_count": int(expected_edit_count),
+            "p_message_type": result.message_type,
+            "p_parser_status": parser_status,
+            "p_confidence": result.confidence,
+            "p_parser_version": result.parser_version,
+            "p_trade_payload": result.as_trade_log_payload(),
+        }).execute().data
+        if isinstance(response, list):
+            response = response[0] if response else None
+        if not isinstance(response, dict):
+            raise RuntimeError("si_persist_message_parse returned an invalid response")
+        return str(response.get("status", "UNKNOWN"))
 
-        # Keep older parser-version rows for audit, but only one version is current.
-        self.client.table("trades_log").update({"is_current_version": False}).eq(
-            "discord_message_id", str(message_id)).eq("is_current_version", True).execute()
-        current = (self.client.table("trades_log").select("id")
-                   .eq("discord_message_id", str(message_id))
-                   .eq("parser_version", result.parser_version)
-                   .limit(1).execute().data)
-        payload = result.as_trade_log_payload()
-        payload["discord_message_id"] = str(message_id)
-        if current:
-            self.client.table("trades_log").update(payload).eq("id", current[0]["id"]).execute()
-        else:
-            self.client.table("trades_log").insert(payload).execute()
+    def _parse_and_persist_current(self, message_id: str, source_kind: str,
+                                   initial_row: dict[str, Any] | None = None) -> ParseResult:
+        row = initial_row
+        for _attempt in range(3):
+            if row is None:
+                rows = (self.client.table("discord_messages").select(
+                    "message_id,content_current,edit_count,is_deleted,message_type"
+                ).eq("message_id", str(message_id)).limit(1).execute().data or [])
+                if not rows:
+                    raise ValueError(f"Discord message {message_id} was not found")
+                row = rows[0]
+            if row.get("is_deleted", False):
+                raise ValueError(f"Discord message {message_id} has been deleted")
+
+            parsed = parse_trade_message(
+                row.get("content_current") or "",
+                self.load_verified_emoji_mappings(),
+                source_kind=source_kind,
+            )
+            self.record_unknown_emojis(parsed.unknown_emojis, str(message_id))
+            status = self.persist_parse(
+                str(message_id), parsed, expected_edit_count=int(row.get("edit_count") or 0)
+            )
+            if status == "PERSISTED":
+                return parsed
+            if status == "IGNORED_DELETED":
+                raise ValueError(f"Discord message {message_id} was deleted while parsing")
+            if status != "STALE":
+                raise RuntimeError(f"Unexpected parser persistence status: {status}")
+            row = None
+
+        raise RuntimeError(
+            f"Discord message {message_id} kept changing during parsing; retry the event"
+        )
 
     def reprocess_message(self, message_id: str, source_kind: str | None = None) -> ParseResult:
-        rows = (self.client.table("discord_messages").select("*")
-                .eq("message_id", str(message_id)).limit(1).execute().data)
+        rows = (self.client.table("discord_messages").select(
+            "message_id,channel_id,content_current,edit_count,is_deleted,message_type"
+        ).eq("message_id", str(message_id)).limit(1).execute().data or [])
         if not rows:
             raise ValueError(f"Discord message {message_id} was not found")
         row = rows[0]
-        # The channel is authoritative. message_type is parser output and may be
-        # UNKNOWN while a completed-trade post awaits manual emoji mapping.
         if source_kind is None:
             source_kind = "COMPLETED_TRADE" if row.get("message_type") == "AGREEMENT" else "TRADE_OFFER"
         if source_kind not in {"TRADE_OFFER", "COMPLETED_TRADE"}:
             raise ValueError("Unsupported source_kind")
-        parsed = parse_trade_message(
-            row.get("content_current") or "",
-            self.load_verified_emoji_mappings(),
-            source_kind=source_kind,
-        )
-        self.record_unknown_emojis(parsed.unknown_emojis, str(message_id))
-        self.persist_parse(str(message_id), parsed)
-        return parsed
-
-
+        return self._parse_and_persist_current(str(message_id), source_kind, row)
 
     def get_unit_ids_for_message(self, message_id: str) -> set[int]:
         rows = (self.client.table("trades_log").select("offered_items,requested_items")
@@ -347,16 +325,12 @@ class SupabaseRepository:
         else:
             self.client.table("trade_recommendations").insert(recommendation_payload).execute()
 
-    def process_message(self, event: dict[str, Any], source_kind: str) -> ParseResult:
+    def process_message(self, event: dict[str, Any], source_kind: str) -> tuple[ParseResult | None, str]:
         saved = self.save_message(event)
-        mappings = self.load_verified_emoji_mappings()
-        # Parse the persisted body, not the incoming event body: save_message may
-        # have rejected a stale edit or a delayed event for an already deleted post.
-        parsed = parse_trade_message(
-            saved.get("content_current") or "",
-            mappings,
-            source_kind=source_kind,
+        write_status = str(saved.get("_si_write_status", "UNKNOWN"))
+        if write_status == "IGNORED_DELETED" or saved.get("is_deleted", False):
+            return None, "IGNORED_DELETED"
+        parsed = self._parse_and_persist_current(
+            str(saved["message_id"]), source_kind, saved
         )
-        self.record_unknown_emojis(parsed.unknown_emojis, str(event["message_id"]))
-        self.persist_parse(str(saved["message_id"]), parsed)
-        return parsed
+        return parsed, "PERSISTED"
