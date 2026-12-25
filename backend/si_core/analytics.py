@@ -128,7 +128,8 @@ def calculate_unit_forecast(
         # Maximum movement is deliberately capped at 15% for a short forecast horizon.
         movement = max(-0.15, min(0.15, combined * 0.15))
         estimate = max(1, round(official_value * (1.0 + movement)))
-        trend = "UP" if movement >= 0.04 else "DOWN" if movement <= -0.04 else "STABLE"
+        actual_movement = (estimate - official_value) / official_value
+        trend = "UP" if actual_movement >= 0.04 else "DOWN" if actual_movement <= -0.04 else "STABLE"
         reasoning = (
             f"Demanda/oferta {ratio:.2f}; {count} mensajes únicos; "
             f"{'W/F/L disponible' if wfl_ready else 'sin muestra W/F/L suficiente'}. "
