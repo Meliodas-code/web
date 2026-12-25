@@ -73,3 +73,12 @@ Run the backend tests from `backend/`:
 python -m pip install -e ".[dev]"
 python -m pytest -q
 ```
+
+
+## Market analytics engine
+
+`si_core.analytics` is a deterministic first-pass analytics engine. It aggregates only current parser versions, counts OFFER/AGREEMENT separately from TRADE_CONFIRMED, and attributes W/F/L sentiment only to the units appearing in that completed-trade post. Liquidity uses confirmed trades only; community-reported agreements never count as confirmed executions.
+
+The short-horizon forecast is relative to the official value snapshot and is capped at ±15%. Insufficient sample size keeps the official value as the estimate and returns OBSERVE. The forecast never writes to `units.valor`. Current defaults are 10 distinct source messages per unit for market sufficiency and 5 W/F/L reactions for usable community sentiment. These are conservative starting thresholds and should be tuned only after observing real data.
+
+The analytics module returns payloads; scheduled persistence into market_history, market_statistics, predictions, prediction_history and trade_recommendations is the next integration layer. Do not publish predictions until the semantic/W-F-L migration and repository integration have been reviewed.
