@@ -90,3 +90,10 @@ A trusted scheduled worker may load `units`, current `trades_log` rows, message 
 
 
 The initial scheduled worker is `si_core.worker.run_daily_analytics(repository)`. It reads unit values, current parser rows, author IDs and the latest W/F/L snapshot per message/reaction, then publishes one daily aggregate per unit. Configure it as a private UTC daily job after the migration and integration tests are complete. It is intentionally not exposed as an HTTP route.
+
+
+## Daily automation
+
+The private job entrypoint is `python -m si_core.jobs`. It evaluates matured predictions first, then calculates and publishes the new daily market snapshot. A GitHub Actions workflow is provided at `.github/workflows/si-daily-analytics.yml` for 03:20 UTC daily execution and manual dispatch.
+
+Before enabling it, add repository Actions secrets named `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`. Never place these values in workflow YAML or frontend code. GitHub scheduled workflows run from the repository's default branch, so the schedule becomes active after this branch is reviewed and merged into main. The manual workflow can be dispatched against a branch where GitHub permits it.
