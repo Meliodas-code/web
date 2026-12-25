@@ -19,6 +19,10 @@ alter table public.emoji_mapping
     or (semantic_type <> 'UNIT' and unit_id is null)
   );
 
+-- The evaluator updates PENDING rows to EVALUATED/NOT_EVALUABLE.
+-- Existing V3 grants allowed only SELECT/INSERT on this table.
+grant update on public.prediction_history to service_role;
+
 -- Prevent duplicate discovery rows for the same Discord custom emoji or Unicode token.
 create unique index if not exists emoji_discovery_custom_identity_uidx
   on public.emoji_discovery_log (discord_emoji_id)
