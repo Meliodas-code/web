@@ -2,6 +2,7 @@ from si_core.models import EmojiMapping
 from si_core.parser import parse_trade_message
 from si_core.market import calculate_wfl_summary, calculate_market_metrics, classify_trade_recommendation
 from si_core.contracts import validate_reaction_event
+from si_core.analytics import build_unit_observations, calculate_unit_forecast, build_market_statistics, prediction_history_payload
 
 A="<:alpha:111>"; B="<:beta:222>"; C="<:gamma:333>"; PLUS="<:plus:444>"; TRAIT="<:trait:666>"; FOR="<:for:777>"
 
