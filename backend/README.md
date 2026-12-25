@@ -83,9 +83,9 @@ and the current `trades_log` interpretation are committed together through
 `si_persist_message_parse(...)`. The parser sends the `edit_count` it read;
 if a newer edit won the race, the RPC returns `STALE` and the core reloads and
 retries up to three times. Both functions are `SECURITY INVOKER`; execution is
-granted only to `service_role`. Apply
-`20261225210000_sorcerer_message_atomicity.sql` before deploying this backend
-revision. No frontend or public role calls these RPCs.
+granted only to `service_role`. Migration
+`20261225210000_sorcerer_message_atomicity.sql` has been applied to the linked Supabase
+project and verified. No frontend or public role calls these RPCs.
 
 
 ### Atomic unknown-emoji discovery (applied and verified)
