@@ -1,0 +1,51 @@
+# Sorcerer Intelligence — rollout and operations checklist
+
+This runbook covers the safe hand-off from the current feature branch to a later bot deployment. It does not configure Discord credentials, create secrets, merge branches, or deploy the application.
+
+## Current verified state
+
+- Backend parser, repository, service and analytics core are in `feature/sorcerer-intelligence-core`.
+- Supabase migrations for W/F/L semantics, atomic message persistence and atomic unknown-emoji discovery have been applied and verified on the linked project.
+- Backend tests and the Vite build passed on the latest recorded feature-branch commit.
+- No real Discord messages have been ingested yet; analytics and predictions therefore have no live market sample.
+- The daily analytics workflow is intentionally gated for scheduled runs by `vars.SI_ANALYTICS_ENABLED == 'true'`.
+- The feature branch has not been merged into `main` and no production deployment has been triggered.
+
+## Before the Discord adapter is run
+
+- [ ] Implement the adapter using `BOT_IMPLEMENTATION_PROMPT.md` and `ADAPTER_CONTRACT.md`.
+- [ ] Use an official Discord bot account, Python 3.11+, and `discord.py`; never use a userbot.
+- [ ] Rotate any Discord bot token that has ever been pasted into a chat, issue, commit, log or other shared location. Store the replacement only in the trusted runtime's secret manager. Never send it in chat or commit it.
+- [ ] Configure the bot runtime with `DISCORD_TOKEN`, `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`. Keep the service-role key exclusively on the trusted backend; it must never be in Vite variables or browser code.
+- [ ] Enable only the required Discord intents and channel permissions. Do not grant Administrator.
+- [ ] Confirm the adapter calls the core service methods and does not parse messages or write directly to Supabase.
+
+## First controlled ingestion
+
+Use a small, supervised test in the configured channels:
+
+1. Send one known trade listing with mapped unit emojis and a clear FOR separator. Confirm the message is stored and parsed as `OFFER`.
+2. Send a listing containing an unknown emoji. Confirm it remains in `REVIEW` and appears in emoji discovery for manual mapping.
+3. Map that emoji in Supabase, verify it, and call `service.reprocess_review_queue(limit=200)`. Confirm the message is reprocessed without inventing either side.
+4. Send one completed-trades report. Confirm it is stored as `AGREEMENT`, not `TRADE_CONFIRMED`.
+5. Add/remove the configured W/F/L reactions and confirm the adapter sends current reaction counts, not deltas. Confirm these reactions do not write to `unit_votes`.
+6. Edit and delete a test message. Confirm old unit associations are recalculated and deleted messages no longer contribute.
+7. Confirm no bot event changes `units.valor` or `unit_votes`.
+
+Do not treat this smoke test as evidence of market-wide prediction quality. The minimum sample is currently 10 distinct offer messages per unit; W/F/L sentiment requires at least 5 reactions.
+
+## Analytics workflow activation
+
+The scheduled workflow runs at 03:20 UTC only after the feature is merged into the default branch and the repository variable `SI_ANALYTICS_ENABLED` is exactly `true`. It also requires Actions secrets `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`.
+
+- Keep the variable unset/false until the backend adapter and first ingestion checks are accepted.
+- Manual `workflow_dispatch` bypasses the scheduled-run gate. Do not manually dispatch it until both Supabase secrets are configured and a controlled run is intended.
+- The frontend uses only the public anon key and reads active, non-expired rows with sufficient data.
+
+## Release gate
+
+Before merging or deploying, review the complete diff against `main`, require both backend tests and web build to pass, inspect Supabase RLS/advisors, verify all runtime secrets are stored outside source control, and explicitly approve the release. A green build alone is not approval to merge or deploy.
+
+## Stop / rollback
+
+If the adapter behaves unexpectedly, stop its process first. Disable the scheduled analytics variable if necessary. Preserve database records for diagnosis; do not delete message history, trades, emoji discoveries or prediction history as a quick rollback. Revert the adapter or feature changes on a separate reviewed commit, then rerun backend tests and the web build.
