@@ -100,3 +100,10 @@ Before enabling it, add repository Actions secrets named `SUPABASE_URL` and `SUP
 
 
 Demand calculations use only distinct OFFER messages from the configured trade channel. AGREEMENT reports from the completed-trades channel are tracked separately and contribute only their W/F/L community sentiment; they do not inflate offer counts, demand, active offer users or the minimum sample size. Only TRADE_CONFIRMED contributes to confirmed execution/liquidity metrics.
+
+
+The scheduled workflow is gated by the repository Actions variable `SI_ANALYTICS_ENABLED=true`. Keep it unset/false until the semantic/W-F-L migration has been reviewed and applied and the private service-role secrets are configured. Manual dispatch is available for controlled testing after setup.
+
+### Exact Discord reaction event
+
+For each W/F/L reaction-count update, the adapter passes `message_id`, `guild_id`, `channel_id`, `emoji_key` (normalized to `W`, `F` or `L`), `count` (the current count for that reaction, not a delta), and `is_completed_trade_channel=true`. Send the current total so snapshots can be compared over time; do not send +1/-1 deltas.
