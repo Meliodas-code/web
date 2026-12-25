@@ -82,3 +82,8 @@ python -m pytest -q
 The short-horizon forecast is relative to the official value snapshot and is capped at ±15%. Insufficient sample size keeps the official value as the estimate and returns OBSERVE. The forecast never writes to `units.valor`. Current defaults are 10 distinct source messages per unit for market sufficiency and 5 W/F/L reactions for usable community sentiment. These are conservative starting thresholds and should be tuned only after observing real data.
 
 The analytics module returns payloads; scheduled persistence into market_history, market_statistics, predictions, prediction_history and trade_recommendations is the next integration layer. Do not publish predictions until the semantic/W-F-L migration and repository integration have been reviewed.
+
+
+## Scheduled publication
+
+A trusted scheduled worker may load `units`, current `trades_log` rows, message authors and W/F/L snapshots, call `build_unit_observations`, then call `calculate_unit_forecast` per unit and `repository.persist_unit_analytics(...)`. The persistence method upserts daily history/statistics and replaces the active prediction/recommendation while retaining prediction history. Run it at most once per unit per daily calculation cycle. It must not be exposed as an unauthenticated frontend endpoint and must never update `units.valor`.
