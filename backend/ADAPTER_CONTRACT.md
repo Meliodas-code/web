@@ -133,3 +133,17 @@ intents.guild_reactions = True
 ```
 
 The bot needs View Channel, Read Message History and access to the configured channels. Do not request Administrator permission. Enable the privileged Message Content Intent in the Discord Developer Portal. For raw reaction add/remove events, fetch the affected message and read the current count for the W/F/L reaction before forwarding the snapshot.
+
+
+## Atomic persistence requirements
+- The adapter calls only `service.handle_message(...)`; it must not write
+  `discord_messages`, `message_revisions` or `trades_log` directly.
+- The backend uses `si_save_discord_message` to serialize inserts/edits and
+  preserve one revision number per actual content change.
+- Parser writes use `si_persist_message_parse` and an expected `edit_count`.
+  If an edit lands while parsing, the core reloads the latest persisted body
+  and retries. If it cannot stabilize after three attempts, it returns
+  `RETRY`; the adapter should enqueue/retry that message event.
+- Apply migration `20261225210000_sorcerer_message_atomicity.sql` before
+  starting this backend version. The RPCs are invoker-security functions and
+  executable only by `service_role`; never expose that key to the browser.
