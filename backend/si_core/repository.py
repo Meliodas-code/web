@@ -99,11 +99,12 @@ class SupabaseRepository:
             if query:
                 row = query[0]
                 ids = list(row.get("sample_message_ids") or [])
-                if message_id not in ids and len(ids) < 20:
+                is_new_message = message_id not in ids
+                if is_new_message and len(ids) < 100:
                     ids.append(message_id)
                 self.client.table("emoji_discovery_log").update({
                     "last_seen_at": _utc_now(),
-                    "frequency_count": int(row.get("frequency_count") or 0) + 1,
+                    "frequency_count": int(row.get("frequency_count") or 0) + (1 if is_new_message else 0),
                     "sample_message_ids": ids,
                 }).eq("id", row["id"]).execute()
             else:
@@ -126,7 +127,9 @@ class SupabaseRepository:
             "parser_version": result.parser_version,
         }).eq("message_id", str(message_id)).execute()
 
-        # Keep older parser-version rows for audit; replace only the same version.
+        # Keep older parser-version rows for audit, but only one version is current.
+        self.client.table("trades_log").update({"is_current_version": False}).eq(
+            "discord_message_id", str(message_id)).eq("is_current_version", True).execute()
         current = (self.client.table("trades_log").select("id")
                    .eq("discord_message_id", str(message_id))
                    .eq("parser_version", result.parser_version)
@@ -136,9 +139,30 @@ class SupabaseRepository:
         if current:
             self.client.table("trades_log").update(payload).eq("id", current[0]["id"]).execute()
         else:
-            self.client.table("trades_log").update({"is_current_version": False}).eq(
-                "discord_message_id", str(message_id)).eq("is_current_version", True).execute()
             self.client.table("trades_log").insert(payload).execute()
+
+    def reprocess_message(self, message_id: str) -> ParseResult:
+        rows = (self.client.table("discord_messages").select("*")
+                .eq("message_id", str(message_id)).limit(1).execute().data)
+        if not rows:
+            raise ValueError(f"Discord message {message_id} was not found")
+        row = rows[0]
+        source_kind = "COMPLETED_TRADE" if row.get("message_type") == "AGREEMENT" else "TRADE_OFFER"
+        parsed = parse_trade_message(
+            row.get("content_current") or "",
+            self.load_verified_emoji_mappings(),
+            source_kind=source_kind,
+        )
+        self.record_unknown_emojis(parsed.unknown_emojis, str(message_id))
+        self.persist_parse(str(message_id), parsed)
+        return parsed
+
+    def mark_message_deleted(self, message_id: str, deleted_at: str | None = None) -> None:
+        self.client.table("discord_messages").update({
+            "is_deleted": True,
+            "discord_deleted_at": deleted_at or _utc_now(),
+            "deleted_recorded_at": _utc_now(),
+        }).eq("message_id", str(message_id)).execute()
 
     def save_reaction_snapshot(self, message_id: str, channel_id: str,
                                reaction_key: str, reaction_count: int) -> None:
