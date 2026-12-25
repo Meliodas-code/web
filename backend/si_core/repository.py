@@ -84,33 +84,23 @@ class SupabaseRepository:
         return message
 
     def record_unknown_emojis(self, tokens: Iterable[str], message_id: str) -> None:
+        """Record each unknown emoji/message pair exactly once in PostgreSQL."""
         for token in set(tokens):
             emoji_id, unicode_token = _custom_parts(token)
-            if emoji_id:
-                query = self.client.table("emoji_discovery_log").select("id,frequency_count,sample_message_ids").eq("discord_emoji_id", emoji_id).limit(1).execute().data
-            else:
-                query = self.client.table("emoji_discovery_log").select("id,frequency_count,sample_message_ids").eq("normalized_unicode", unicode_token).limit(1).execute().data
-            if query:
-                row = query[0]
-                ids = list(row.get("sample_message_ids") or [])
-                is_new_message = message_id not in ids
-                if is_new_message and len(ids) < 100:
-                    ids.append(message_id)
-                self.client.table("emoji_discovery_log").update({
-                    "last_seen_at": _utc_now(),
-                    "frequency_count": int(row.get("frequency_count") or 0) + (1 if is_new_message else 0),
-                    "sample_message_ids": ids,
-                }).eq("id", row["id"]).execute()
-            else:
-                payload = {
-                    "emoji_type": "CUSTOM" if emoji_id else "UNICODE",
-                    "discord_emoji_id": emoji_id,
-                    "raw_emoji_string": None if emoji_id else token,
-                    "normalized_unicode": unicode_token if not emoji_id else None,
-                    "sample_message_ids": [message_id],
-                    "status": "UNMAPPED",
-                }
-                self.client.table("emoji_discovery_log").insert(payload).execute()
+            emoji_type = "CUSTOM" if emoji_id else "UNICODE"
+            response = self.client.rpc("si_record_unknown_emoji", {
+                "p_emoji_type": emoji_type,
+                "p_discord_emoji_id": emoji_id,
+                "p_raw_emoji_string": None if emoji_id else token,
+                "p_normalized_unicode": None if emoji_id else unicode_token,
+                "p_message_id": str(message_id),
+            }).execute().data
+            if isinstance(response, list):
+                response = response[0] if response else None
+            if not isinstance(response, dict) or response.get("status") not in {
+                "CREATED", "COUNTED", "ALREADY_SEEN"
+            }:
+                raise RuntimeError("si_record_unknown_emoji returned an invalid response")
 
     def persist_parse(self, message_id: str, result: ParseResult,
                       expected_edit_count: int) -> str:
