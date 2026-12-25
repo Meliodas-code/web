@@ -60,3 +60,46 @@ def test_mapped_for_emoji_can_separate_sides():
     assert r.parser_status=="PARSED"
     assert [x["unit_id"] for x in r.offered_items]==[1]
     assert [x["unit_id"] for x in r.requested_items]==[2]
+\n\nfrom si_core.analytics import build_unit_observations, calculate_unit_forecast, build_market_statistics, prediction_history_payload
+
+
+def test_unit_observations_separate_reported_from_confirmed():
+    rows = [
+        {"discord_message_id":"m1","trade_type":"OFFER","offered_items":[{"unit_id":7}],"requested_items":[{"unit_id":8}],"confidence_score":0.9,"author_discord_id":"u1"},
+        {"discord_message_id":"m2","trade_type":"AGREEMENT","offered_items":[{"unit_id":7}],"requested_items":[{"unit_id":8}],"confidence_score":0.8,"author_discord_id":"u2"},
+        {"discord_message_id":"m3","trade_type":"TRADE_CONFIRMED","offered_items":[{"unit_id":7}],"requested_items":[{"unit_id":8}],"confidence_score":1.0,"author_discord_id":"u3"},
+    ]
+    data = build_unit_observations(rows)
+    assert data[7]["offers"] == 3
+    assert data[7]["reported_agreements"] == 1
+    assert data[7]["confirmed_trades"] == 1
+    assert data[7]["unique_users"] == 3
+
+
+def test_insufficient_sample_keeps_official_value_and_observe():
+    result = calculate_unit_forecast(7, 100, {"offers":2,"looking_for":5,"observation_count":2,"avg_parser_confidence":1})
+    assert result["estimated_value"] == 100
+    assert result["sufficient_data"] is False
+    assert result["recommendation"]["action"] == "OBSERVE"
+
+
+def test_forecast_never_exceeds_guardrail():
+    result = calculate_unit_forecast(7, 100, {
+        "offers":10,"looking_for":100,"observation_count":20,"avg_parser_confidence":1,
+        "wfl_summary":{"sufficient_data":True,"win_pct":100,"lose_pct":0,"fair_pct":0}
+    })
+    assert 85 <= result["estimated_value"] <= 115
+    assert result["official_value_at_issue"] == 100
+
+
+def test_market_statistics_liquidity_uses_confirmed_only():
+    result = build_market_statistics({"offers":10,"confirmed_trades":2,"looking_for":20,"observation_count":10})
+    assert result["liquidity_index"] == 20.0
+    assert result["demand_supply_ratio"] == 2.0
+
+
+def test_prediction_history_starts_pending():
+    prediction = {"unit_id":7,"trend_direction":"UP","estimated_value":110,"official_value_at_issue":100,"horizon_days":7,"model_version":"test"}
+    result = prediction_history_payload(prediction,"Unit Seven")
+    assert result["evaluation_status"] == "PENDING"
+    assert result["evaluation_revision"] == 1
