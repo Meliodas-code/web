@@ -349,3 +349,57 @@ def test_stale_edit_comparison_uses_utc_and_rejects_equal_timestamp():
     equal = _as_utc_datetime("2026-12-25T19:00:00Z")
     assert stale < latest
     assert equal == latest
+
+
+def test_atomic_repository_save_uses_database_rpc_and_returns_locked_row():
+    from si_core.repository import SupabaseRepository
+
+    class RpcCall:
+        def __init__(self, response):
+            self.response = response
+            self.args = None
+        def execute(self):
+            return type("Response", (), {"data": self.response})()
+
+    class Client:
+        def __init__(self):
+            self.call = RpcCall({
+                "status": "UPDATED",
+                "message": {
+                    "message_id": "m-atomic", "content_current": "latest",
+                    "edit_count": 2, "is_deleted": False,
+                },
+            })
+        def rpc(self, name, args):
+            assert name == "si_save_discord_message"
+            self.call.args = args
+            return self.call
+
+    client = Client()
+    repository = SupabaseRepository(client)
+    result = repository.save_message({"message_id": "m-atomic", "content_current": "latest"})
+    assert result["content_current"] == "latest"
+    assert result["edit_count"] == 2
+    assert result["_si_write_status"] == "UPDATED"
+    assert client.call.args["p_event"]["message_id"] == "m-atomic"
+
+
+def test_atomic_parser_persistence_passes_edit_version_and_trade_payload():
+    from si_core.repository import SupabaseRepository
+
+    class RpcCall:
+        def execute(self):
+            return type("Response", (), {"data": {"status": "STALE", "edit_count": 3}})()
+
+    class Client:
+        def rpc(self, name, args):
+            assert name == "si_persist_message_parse"
+            assert args["p_message_id"] == "m-atomic"
+            assert args["p_expected_edit_count"] == 2
+            assert args["p_trade_payload"]["trade_type"] == "OFFER"
+            return RpcCall()
+
+    repository = SupabaseRepository(Client())
+    parsed = parse_trade_message(f"{A} FOR {B}", mappings())
+    status = repository.persist_parse("m-atomic", parsed, expected_edit_count=2)
+    assert status == "STALE"
