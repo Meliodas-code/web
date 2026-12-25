@@ -132,3 +132,16 @@ def test_custom_emoji_mapping_uses_discord_id_without_raw_token_column():
     assert r.parser_status == "PARSED"
     assert [x["unit_id"] for x in r.offered_items] == [1]
     assert [x["unit_id"] for x in r.requested_items] == [2]
+
+
+def test_unknown_unicode_emoji_requires_manual_review():
+    r = parse_trade_message(f"{A} 🌀 FOR {B}", mappings())
+    assert r.parser_status == "NEEDS_REVIEW"
+    assert "🌀" in r.unknown_emojis
+
+
+def test_known_unicode_trait_is_parsed():
+    unicode_mappings = mappings() + [EmojiMapping("🔥", "TRAIT", display_name="Flame", verified=True)]
+    r = parse_trade_message(f"{A}🔥 FOR {B}", unicode_mappings)
+    assert r.parser_status == "PARSED"
+    assert r.offered_items[0]["traits"] == ["Flame"]
