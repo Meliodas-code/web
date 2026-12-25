@@ -158,6 +158,16 @@ class SupabaseRepository:
         return parsed
 
 
+
+    def get_unit_ids_for_message(self, message_id: str) -> set[int]:
+        rows = (self.client.table("trades_log").select("offered_items,requested_items")
+            .eq("discord_message_id", str(message_id)).eq("is_current_version", True)
+            .limit(1).execute().data or [])
+        if not rows:
+            return set()
+        row = rows[0]
+        return _unit_ids(row, "offered_items") | _unit_ids(row, "requested_items")
+
     def reprocess_review_queue(self, limit: int = 200) -> dict[str, int]:
         """Re-run messages awaiting manual emoji/format review after mappings change."""
         rows = (self.client.table("discord_messages").select("message_id")
@@ -253,15 +263,25 @@ class SupabaseRepository:
         history_payload = prediction_history_payload(
             forecast, str(unit.get("nombre") or unit.get("nombre_en") or unit_id)
         )
-        history_payload["prediction_id"] = prediction["id"]
-        history_exists = (self.client.table("prediction_history").select("id")
-            .eq("prediction_id", prediction["id"]).eq("evaluation_revision", 1)
-            .limit(1).execute().data)
-        if history_exists:
-            self.client.table("prediction_history").update(history_payload).eq(
-                "id", history_exists[0]["id"]).execute()
-        else:
+        history_rows = (self.client.table("prediction_history").select(
+            "id,evaluation_revision,predicted_value,predicted_trend,official_value_at_issue,horizon_days,model_version"
+        ).eq("prediction_id", prediction["id"])
+         .order("evaluation_revision", desc=True).limit(1).execute().data)
+        latest_history = history_rows[0] if history_rows else None
+        same_forecast = bool(latest_history) and (
+            int(latest_history["predicted_value"]) == int(history_payload["predicted_value"])
+            and latest_history["predicted_trend"] == history_payload["predicted_trend"]
+            and int(latest_history["official_value_at_issue"]) == int(history_payload["official_value_at_issue"])
+            and int(latest_history["horizon_days"]) == int(history_payload["horizon_days"])
+            and latest_history["model_version"] == history_payload["model_version"]
+        )
+        if not same_forecast:
+            history_payload["prediction_id"] = prediction["id"]
+            history_payload["evaluation_revision"] = (
+                int(latest_history["evaluation_revision"]) + 1 if latest_history else 1
+            )
             self.client.table("prediction_history").insert(history_payload).execute()
+
 
         recommendation = forecast["recommendation"]
         recommendation_payload = {
