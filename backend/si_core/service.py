@@ -120,13 +120,18 @@ class SorcererIntelligenceService:
         # trade_reaction_snapshots.message_id references discord_messages.message_id.
         # Gateway reaction events can arrive before this process has ingested the source post.
         message_rows = (self.repository.client.table("discord_messages")
-            .select("message_id").eq("message_id", event["message_id"])
+            .select("message_id,channel_id,is_deleted").eq("message_id", event["message_id"])
             .limit(1).execute().data or [])
         if not message_rows:
             return {
                 "status": "RETRY_AFTER_MESSAGE_INGEST",
                 "reason": "source_message_not_ingested",
             }
+        source_message = message_rows[0]
+        if str(source_message.get("channel_id")) != str(event["channel_id"]):
+            raise ValueError("Reaction channel does not match the stored source message channel")
+        if source_message.get("is_deleted", False):
+            return {"status": "IGNORED", "reason": "source_message_deleted"}
 
         summary = calculate_wfl_summary(
             [{"key": category, "count": event["count"]}],
