@@ -72,10 +72,11 @@ def test_unit_observations_separate_reported_from_confirmed():
         {"discord_message_id":"m3","trade_type":"TRADE_CONFIRMED","offered_items":[{"unit_id":7}],"requested_items":[{"unit_id":8}],"confidence_score":1.0,"author_discord_id":"u3"},
     ]
     data = build_unit_observations(rows)
-    assert data[7]["offers"] == 3
+    assert data[7]["offers"] == 1
     assert data[7]["reported_agreements"] == 1
     assert data[7]["confirmed_trades"] == 1
-    assert data[7]["unique_users"] == 3
+    assert data[7]["unique_users"] == 1
+    assert data[7]["observation_count"] == 1
 
 
 def test_insufficient_sample_keeps_official_value_and_observe():
