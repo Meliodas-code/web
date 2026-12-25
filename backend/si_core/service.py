@@ -6,6 +6,7 @@ from typing import Any
 from .contracts import validate_message_event, validate_reaction_event
 from .market import calculate_wfl_summary
 from .repository import SupabaseRepository
+from .worker import run_incremental_analytics_for_units
 
 
 @dataclass(frozen=True)
@@ -34,7 +35,12 @@ class SorcererIntelligenceService:
         else:
             return {"status": "IGNORED", "reason": "channel_not_configured"}
 
+        previous_unit_ids = self.repository.get_unit_ids_for_message(str(event["message_id"]))
         parsed = self.repository.process_message(event, source_kind)
+        affected_unit_ids = set(previous_unit_ids)
+        affected_unit_ids.update(item["unit_id"] for item in parsed.offered_items + parsed.requested_items)
+        if affected_unit_ids:
+            run_incremental_analytics_for_units(self.repository, affected_unit_ids)
         return {
             "status": "REVIEW" if parsed.parser_status != "PARSED" else "PROCESSED",
             "message_type": parsed.message_type,
@@ -48,11 +54,18 @@ class SorcererIntelligenceService:
             return {"status": "IGNORED", "reason": "guild_not_configured"}
         if str(channel_id) not in {self.config.trade_channel_id, self.config.completed_trades_channel_id}:
             return {"status": "IGNORED", "reason": "channel_not_configured"}
+        affected_unit_ids = self.repository.get_unit_ids_for_message(str(message_id))
         self.repository.mark_message_deleted(str(message_id))
+        if affected_unit_ids:
+            run_incremental_analytics_for_units(self.repository, affected_unit_ids)
         return {"status": "DELETED_FLAGGED"}
 
     def reprocess_after_manual_emoji_mapping(self, message_id: str) -> dict[str, Any]:
+        affected_unit_ids = self.repository.get_unit_ids_for_message(str(message_id))
         parsed = self.repository.reprocess_message(str(message_id))
+        affected_unit_ids.update(item["unit_id"] for item in parsed.offered_items + parsed.requested_items)
+        if affected_unit_ids:
+            run_incremental_analytics_for_units(self.repository, affected_unit_ids)
         return {
             "status": "REVIEW" if parsed.parser_status != "PARSED" else "PROCESSED",
             "message_type": parsed.message_type,
@@ -62,7 +75,19 @@ class SorcererIntelligenceService:
 
 
     def reprocess_review_queue(self, limit: int = 200) -> dict[str, int]:
-        return self.repository.reprocess_review_queue(limit=limit)
+        rows = (self.repository.client.table("discord_messages").select("message_id")
+            .eq("parser_status", "REVIEW").eq("is_deleted", False)
+            .order("received_at").limit(max(1, min(int(limit), 1000))).execute().data or [])
+        affected_unit_ids: set[int] = set()
+        message_ids = [str(row["message_id"]) for row in rows]
+        for message_id in message_ids:
+            affected_unit_ids.update(self.repository.get_unit_ids_for_message(message_id))
+        result = self.repository.reprocess_review_queue(limit=limit)
+        for message_id in message_ids:
+            affected_unit_ids.update(self.repository.get_unit_ids_for_message(message_id))
+        if affected_unit_ids:
+            run_incremental_analytics_for_units(self.repository, affected_unit_ids)
+        return result
 
     def handle_reaction_snapshot(self, raw_event: dict[str, Any]) -> dict[str, Any]:
         event = validate_reaction_event(raw_event)
@@ -83,4 +108,7 @@ class SorcererIntelligenceService:
             reaction_key=category,
             reaction_count=event["count"],
         )
+        affected_unit_ids = self.repository.get_unit_ids_for_message(str(event["message_id"]))
+        if affected_unit_ids:
+            run_incremental_analytics_for_units(self.repository, affected_unit_ids)
         return {"status": "SAVED", "reaction_summary": summary}
