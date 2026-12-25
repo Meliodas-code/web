@@ -60,6 +60,10 @@ class SorcererIntelligenceService:
             "warnings": parsed.warnings,
         }
 
+
+    def reprocess_review_queue(self, limit: int = 200) -> dict[str, int]:
+        return self.repository.reprocess_review_queue(limit=limit)
+
     def handle_reaction_snapshot(self, raw_event: dict[str, Any]) -> dict[str, Any]:
         event = validate_reaction_event(raw_event)
         if str(event["channel_id"]) != self.config.completed_trades_channel_id:
