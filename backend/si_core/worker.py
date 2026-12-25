@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from .analytics import build_unit_observations, calculate_unit_forecast
@@ -98,3 +98,62 @@ def run_daily_analytics(repository: SupabaseRepository) -> dict[str, Any]:
         "units_with_observations": len(observations),
         "model_version": "SI-MARKET-1.0",
     }
+
+def evaluate_due_predictions(repository: SupabaseRepository) -> dict[str, Any]:
+    """Evaluate matured forecasts against the current official unit value snapshot."""
+    client = repository.client
+    now = datetime.now(timezone.utc)
+    pending = _pages(
+        client.table("prediction_history")
+        .select("id,prediction_id,unit_id,official_value_at_issue,predicted_value,predicted_trend,horizon_days,issued_at,evaluation_revision")
+        .eq("evaluation_status", "PENDING")
+    )
+    unit_ids = sorted({int(row["unit_id"]) for row in pending})
+    current_values: dict[int, int] = {}
+    for offset in range(0, len(unit_ids), 100):
+        batch = unit_ids[offset:offset + 100]
+        rows = client.table("units").select("id,valor").in_("id", batch).execute().data or []
+        current_values.update({int(row["id"]): int(row["valor"]) for row in rows if row.get("valor") is not None})
+
+    evaluated = 0
+    not_due = 0
+    not_evaluable = 0
+    for row in pending:
+        issued = datetime.fromisoformat(str(row["issued_at"]).replace("Z", "+00:00"))
+        if issued.tzinfo is None:
+            issued = issued.replace(tzinfo=timezone.utc)
+        if now < issued + __import__("datetime").timedelta(days=int(row["horizon_days"])):
+            not_due += 1
+            continue
+        unit_id = int(row["unit_id"])
+        actual = current_values.get(unit_id)
+        if actual is None or int(row["official_value_at_issue"]) <= 0:
+            client.table("prediction_history").update({
+                "evaluation_status": "NOT_EVALUABLE",
+                "evaluation_date": now.isoformat(),
+                "evaluation_notes": "No hay un valor oficial válido disponible para evaluar esta predicción.",
+            }).eq("id", row["id"]).execute()
+            not_evaluable += 1
+            continue
+
+        base = int(row["official_value_at_issue"])
+        delta = (actual - base) / base
+        observed = "UP" if delta >= 0.04 else "DOWN" if delta <= -0.04 else "STABLE"
+        predicted = int(row["predicted_value"])
+        absolute_error = abs(predicted - actual)
+        percentage_error = absolute_error / base * 100
+        predicted_delta = (predicted - base) / base
+        predicted_direction = "UP" if predicted_delta >= 0.04 else "DOWN" if predicted_delta <= -0.04 else "STABLE"
+        client.table("prediction_history").update({
+            "evaluation_status": "EVALUATED",
+            "evaluation_date": now.isoformat(),
+            "observed_trend": observed,
+            "actual_value": actual,
+            "absolute_error": absolute_error,
+            "percentage_error": round(percentage_error, 2),
+            "was_correct": predicted_direction == observed,
+            "evaluation_notes": "Evaluación frente al valor oficial actual; no implica que la predicción haya causado el cambio.",
+        }).eq("id", row["id"]).execute()
+        evaluated += 1
+
+    return {"evaluated": evaluated, "not_due": not_due, "not_evaluable": not_evaluable}
