@@ -1,0 +1,73 @@
+from __future__ import annotations
+import re
+from collections.abc import Iterable
+from .models import EmojiMapping, ParseResult
+
+CUSTOM_EMOJI_RE = re.compile(r"<a?:[A-Za-z0-9_~]+:\d+>")
+FOR_RE = re.compile(r"(?i)(?:^|\s)for(?:\s|$)")
+PLUS_TEXT = {"+", "＋", "➕"}
+
+def _tokens(content: str, mappings: dict[str, EmojiMapping]) -> list[str]:
+    found: list[tuple[int, str]] = [(m.start(), m.group(0)) for m in CUSTOM_EMOJI_RE.finditer(content)]
+    for token in mappings:
+        if token.startswith("<"):
+            continue
+        start = 0
+        while True:
+            pos = content.find(token, start)
+            if pos < 0:
+                break
+            found.append((pos, token))
+            start = pos + len(token)
+    return [token for _, token in sorted(found, key=lambda x: x[0])]
+
+def parse_trade_message(content: str, mappings: Iterable[EmojiMapping],
+                        source_kind: str = "TRADE_OFFER",
+                        parser_version: str = "1.0.0") -> ParseResult:
+    """Parse a listing; it never asserts that an exchange was completed."""
+    mapping_by_token = {m.token: m for m in mappings if m.verified}
+    tokens = _tokens(content or "", mapping_by_token)
+    unknown = sorted({t for t in tokens if CUSTOM_EMOJI_RE.fullmatch(t) and t not in mapping_by_token})
+    split = FOR_RE.search(content or "")
+    warnings: list[str] = []
+    if split:
+        left_tokens = _tokens(content[:split.start()], mapping_by_token)
+        right_tokens = _tokens(content[split.end():], mapping_by_token)
+    else:
+        left_tokens, right_tokens = [], []
+        warnings.append("No se encontró el separador FOR; no se puede distinguir lo ofrecido de lo solicitado.")
+
+    def parse_side(side_tokens: list[str], side_name: str) -> list[dict]:
+        items: list[dict] = []
+        pending_traits: list[str] = []
+        for token in side_tokens:
+            m = mapping_by_token.get(token)
+            if token in PLUS_TEXT or (m and m.emoji_type in ("PLUS", "FOR", "IGNORE")):
+                continue
+            if m is None:
+                continue
+            if m.emoji_type == "TRAIT":
+                pending_traits.append(m.display_name or token)
+            elif m.emoji_type == "UNIT":
+                if m.unit_id is None:
+                    warnings.append(f"El emoji de unidad {token} no tiene unit_id.")
+                    continue
+                items.append({"unit_id": m.unit_id, "name": m.display_name, "traits": pending_traits})
+                pending_traits = []
+        if pending_traits:
+            warnings.append(f"Rasgo(s) sin unidad asociada en el lado {side_name}: {', '.join(pending_traits)}")
+        return items
+
+    offered = parse_side(left_tokens, "ofrecido")
+    requested = parse_side(right_tokens, "solicitado")
+    if split and not offered:
+        warnings.append("No se identificaron unidades ofrecidas.")
+    if split and not requested:
+        warnings.append("No se identificaron unidades solicitadas.")
+    if unknown:
+        warnings.append("Hay emojis personalizados sin identificar; requieren revisión manual.")
+    status = "NEEDS_REVIEW" if unknown or not split or not offered or not requested or warnings else "PARSED"
+    confidence = 1.0 if status == "PARSED" else max(0.0, 0.65 - 0.12 * len(unknown) - 0.1 * len(warnings))
+    msg_type = "TRADE_OFFER" if source_kind == "TRADE_OFFER" else "TRADE_REPORTED"
+    return ParseResult(msg_type, status, round(confidence, 3), offered, requested,
+                       unknown, warnings, parser_version)
