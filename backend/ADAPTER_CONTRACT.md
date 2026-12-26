@@ -182,7 +182,9 @@ oldest-first, caps each batch at 1000, isolates failures per message and leaves
 failed rows pending for the next pass. It refreshes analytics for units from
 successfully parsed rows. Do not call this queue for `REVIEW` rows: those are
 intentionally waiting for manual emoji/format correction and use
-`service.reprocess_review_queue(limit=200)` after mappings change.
+`service.reprocess_review_queue(limit=200)` after mappings change. That queue
+also isolates per-message failures and reports a `failed` count, so one bad row
+does not stop the remaining manual reviews.
 
 Rows that never reached the database cannot enter this queue. The adapter must
 still retain/retry a failed gateway event and use the bounded Discord history
