@@ -59,3 +59,19 @@ Before merging or deploying, review the complete diff against `main`, require bo
 ## Stop / rollback
 
 If the adapter behaves unexpectedly, stop its process first. Disable the scheduled analytics variable if necessary. Preserve database records for diagnosis; do not delete message history, trades, emoji discoveries or prediction history as a quick rollback. Revert the adapter or feature changes on a separate reviewed commit, then rerun backend tests and the web build.
+
+
+## Supabase failure handling
+
+- [ ] Treat thrown transient API/connection errors as retryable only through the
+  bounded core retry policy; do not retry permission, schema or validation errors.
+- [ ] Confirm the adapter does not mark a Discord event complete when a service
+  call raises, and that recovery can replay the event in order.
+- [ ] Do not add generic retries around non-idempotent INSERT operations.
+- [ ] A W/F/L snapshot may need a later recovery snapshot after an ambiguous
+  write failure; the current core deliberately avoids retrying its INSERT to
+  prevent duplicate rows.
+- [ ] Analytics publication currently consists of several separate writes. If a
+  worker stops mid-publication, rerun the same calculation; review idempotency
+  before enabling the scheduled job. A transactional analytics RPC remains a
+  release hardening item.
