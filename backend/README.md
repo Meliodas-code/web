@@ -53,6 +53,23 @@ See [ADAPTER_CONTRACT.md](./ADAPTER_CONTRACT.md) for complete event examples.
 - Optional outage recovery is disabled by default. When explicitly enabled, scan only a bounded recent window (recommended 24 hours / 500 messages per channel), oldest-to-newest. Use `service.get_recovery_candidates(channel_id, after, before, limit)` for safe deletion reconciliation only after a complete Discord history scan. Never mark messages deleted based on a partial scan. See `ADAPTER_CONTRACT.md`.
 - Use the official Discord bot account, `discord.py` on Python 3.11+, minimum channel permissions and no Administrator permission.
 
+## Durable parser recovery
+
+New and edited messages are stored as `PENDING` before parsing. If parsing or
+its dependent persistence fails after that point, the message remains available
+for retry. The trusted adapter should call
+`service.reprocess_pending_queue(limit=200)` at startup and periodically
+(recommended every 60 seconds). Each pass is bounded to 1000 rows and isolates
+individual failures; unresolved rows remain pending.
+
+Do not use the pending queue for `REVIEW` messages. Those intentionally require
+manual emoji/format review and should be reprocessed with
+`service.reprocess_review_queue(limit=200)` after a verified mapping change.
+If the initial message save fails before a row exists, the adapter must retain
+the gateway event and use the bounded Discord recovery procedure. A daily
+analytics run reconciles data if an incremental refresh failed after parsing
+was committed.
+
 ## Analytics and publication
 
 `si_core.analytics` aggregates current parser versions. Only distinct OFFER source messages contribute to offer/demand sample counts. AGREEMENT reports are tracked separately and contribute W/F/L sentiment for units in that report. They do not count as confirmed trades. Liquidity uses confirmed trades only.
