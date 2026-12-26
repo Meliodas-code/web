@@ -181,3 +181,14 @@ mechanism, while preserving per-message ordering. Do not add a blanket retry
 around every database operation: an INSERT can commit even when its response is
 lost. In particular, W/F/L snapshot INSERTs are not retried by the core until
 database-level deduplication is added.
+
+
+## Idempotent W/F/L persistence
+
+The adapter must forward current reaction counts (including zero) and the
+gateway-received UTC `captured_at` timestamp. The core persists them through
+`si_save_reaction_snapshot(...)`; do not insert into the snapshot table
+directly. Duplicate events in the same UTC second update one row, and an older
+out-of-order event returns `STALE` without refreshing analytics. The RPC
+rechecks that the source message exists, belongs to the same channel and is
+not deleted.
