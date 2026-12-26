@@ -84,6 +84,8 @@ For edits, preserve first-seen content semantics. Inspect `si_save_discord_messa
 
 For deletes, call the service soft-delete method. Never hard-delete database records.
 
+**Preserve per-message event order.** Create, edit and delete callbacks for the same Discord message must pass through one per-message serialized queue/lock in the order received from the gateway. Do not let a slow create/edit handler finish after a later delete has already been processed, because the core's soft-delete update only affects an ingested row. Different message IDs may still be processed concurrently. If a delete cannot be safely ordered with an earlier pending create/edit for that same message, retry it after the pending operation; do not silently drop it.
+
 Handle bot-authored messages deliberately: ignore the bot's own messages to prevent loops; do not blanket-ignore all other bots unless there is a clear reason and it is documented.
 
 ## W/F/L reaction behavior
