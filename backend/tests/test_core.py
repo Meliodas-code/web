@@ -260,8 +260,63 @@ def test_review_queue_reprocesses_completed_channel_as_agreement_source():
         })(),
     )
     result = service.reprocess_review_queue(limit=10)
-    assert result == {"scanned": 1, "processed": 1, "still_review": 0}
+    assert result == {"scanned": 1, "processed": 1, "still_review": 0, "failed": 0}
     assert repository.reprocessed == [("completed-message", "COMPLETED_TRADE")]
+
+
+def test_review_queue_isolates_one_failed_message(monkeypatch):
+    import si_core.service as service_module
+
+    class Query:
+        def select(self, *_args): return self
+        def eq(self, *_args): return self
+        def order(self, *_args, **_kwargs): return self
+        def limit(self, *_args): return self
+        def execute(self):
+            return type("Response", (), {"data": [
+                {"message_id": "bad", "channel_id": "trade"},
+                {"message_id": "good", "channel_id": "trade"},
+            ]})()
+
+    class Client:
+        def table(self, _name): return Query()
+
+    class Repository:
+        client = Client()
+        def __init__(self): self.calls = []
+        def get_unit_ids_for_message(self, _message_id): return set()
+        def reprocess_message(self, message_id, source_kind=None):
+            self.calls.append((message_id, source_kind))
+            if message_id == "bad":
+                raise RuntimeError("temporary failure")
+            return type("Parsed", (), {
+                "parser_status": "PARSED",
+                "offered_items": [{"unit_id": 4}],
+                "requested_items": [],
+            })()
+
+    repository = Repository()
+    service = SorcererIntelligenceService(
+        repository,
+        type("Config", (), {
+            "guild_id": "guild",
+            "trade_channel_id": "trade",
+            "completed_trades_channel_id": "completed",
+        })(),
+    )
+    analytics = []
+    monkeypatch.setattr(
+        service_module, "run_incremental_analytics_for_units",
+        lambda _repo, ids: analytics.append(set(ids)),
+    )
+
+    result = service.reprocess_review_queue(limit=10)
+
+    assert result == {
+        "scanned": 2, "processed": 1, "still_review": 0, "failed": 1,
+    }
+    assert repository.calls == [("bad", "TRADE_OFFER"), ("good", "TRADE_OFFER")]
+    assert analytics == [{4}]
 
 
 def test_reaction_snapshot_rejects_message_from_different_channel():
