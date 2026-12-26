@@ -68,6 +68,8 @@ service.handle_message_deleted(
 
 Do not hard-delete database records. The core soft-deletes the source message and refreshes affected units.
 
+The adapter must serialize create/edit/delete handling per message ID in gateway-received order. Do not process a later delete concurrently with an earlier create/edit for the same ID: the soft-delete operation updates an already-ingested row, so a race could otherwise allow a late create to appear after a delete. Different message IDs can be processed concurrently.
+
 ## W/F/L reaction events
 
 Only process reactions on posts in the completed-trades channel. For each W/F/L reaction add/remove, fetch the message's current reaction counts and call `service.handle_reaction_snapshot(event)`.
