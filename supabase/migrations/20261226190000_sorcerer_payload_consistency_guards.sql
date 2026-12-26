@@ -200,3 +200,144 @@ ON public.discord_messages
 FOR EACH ROW EXECUTE FUNCTION public.si_guard_discord_message_identity();
 
 REVOKE ALL ON FUNCTION public.si_guard_discord_message_identity() FROM PUBLIC, anon, authenticated, service_role;
+
+ 
+CREATE OR REPLACE FUNCTION public.si_save_discord_message(p_event jsonb)
+RETURNS jsonb
+LANGUAGE plpgsql
+SET search_path TO 'public', 'pg_temp'
+AS $function$
+DECLARE
+    v_row public.discord_messages%rowtype;
+    v_rows integer;
+    v_incoming_edited timestamptz;
+    v_created_at timestamptz;
+    v_message_id text;
+    v_guild_id text;
+    v_channel_id text;
+    v_author_id text;
+    v_content text;
+BEGIN
+    IF jsonb_typeof(p_event) <> 'object' THEN
+        RAISE EXCEPTION 'p_event must be a JSON object' USING ERRCODE = '22023';
+    END IF;
+
+    v_message_id := nullif(btrim(p_event->>'message_id'), '');
+    v_guild_id := nullif(btrim(p_event->>'guild_id'), '');
+    v_channel_id := nullif(btrim(p_event->>'channel_id'), '');
+    v_author_id := nullif(btrim(p_event->>'author_discord_id'), '');
+
+    IF v_message_id IS NULL OR v_guild_id IS NULL
+       OR v_channel_id IS NULL OR v_author_id IS NULL THEN
+        RAISE EXCEPTION 'message_id, guild_id, channel_id and author_discord_id are required'
+          USING ERRCODE = '22023';
+    END IF;
+
+    IF v_message_id !~ '^[0-9]+$' OR v_guild_id !~ '^[0-9]+$'
+       OR v_channel_id !~ '^[0-9]+$' OR v_author_id !~ '^[0-9]+$' THEN
+        RAISE EXCEPTION 'Discord IDs must be numeric snowflakes' USING ERRCODE = '22023';
+    END IF;
+
+    IF jsonb_typeof(p_event->'content_current') <> 'string'
+       OR jsonb_typeof(p_event->'content_original') <> 'string' THEN
+        RAISE EXCEPTION 'content_current and content_original must be strings' USING ERRCODE = '22023';
+    END IF;
+
+    IF p_event ? 'author_name'
+       AND jsonb_typeof(p_event->'author_name') NOT IN ('string', 'null') THEN
+        RAISE EXCEPTION 'author_name must be a string when supplied' USING ERRCODE = '22023';
+    END IF;
+
+    IF nullif(p_event->>'discord_created_at', '') IS NULL THEN
+        RAISE EXCEPTION 'discord_created_at is required' USING ERRCODE = '22023';
+    END IF;
+
+    v_created_at := (p_event->>'discord_created_at')::timestamptz;
+    v_content := p_event->>'content_current';
+    v_incoming_edited := nullif(p_event->>'discord_edited_at', '')::timestamptz;
+
+    IF v_incoming_edited IS NOT NULL AND v_incoming_edited < v_created_at THEN
+        RAISE EXCEPTION 'discord_edited_at cannot precede discord_created_at' USING ERRCODE = '22023';
+    END IF;
+
+    INSERT INTO public.discord_messages (
+        message_id, guild_id, channel_id, author_discord_id, author_name,
+        content_original, content_current, discord_created_at, discord_edited_at,
+        last_received_at, message_type, parser_status
+    )
+    VALUES (
+        v_message_id, v_guild_id, v_channel_id, v_author_id,
+        coalesce(p_event->>'author_name', ''),
+        p_event->>'content_original', v_content, v_created_at, v_incoming_edited,
+        now(), 'UNKNOWN', 'PENDING'
+    )
+    ON CONFLICT (message_id) DO NOTHING;
+
+    GET DIAGNOSTICS v_rows = ROW_COUNT;
+
+    SELECT * INTO v_row
+    FROM public.discord_messages
+    WHERE message_id = v_message_id
+    FOR UPDATE;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Could not lock Discord message %', v_message_id;
+    END IF;
+
+    IF v_rows > 0 THEN
+        RETURN jsonb_build_object('status', 'INSERTED', 'message', to_jsonb(v_row));
+    END IF;
+
+    IF v_row.guild_id IS DISTINCT FROM v_guild_id
+       OR v_row.channel_id IS DISTINCT FROM v_channel_id
+       OR v_row.author_discord_id IS DISTINCT FROM v_author_id
+       OR v_row.discord_created_at IS DISTINCT FROM v_created_at THEN
+        RAISE EXCEPTION 'Discord message identity does not match the stored message'
+          USING ERRCODE = '23514';
+    END IF;
+
+    IF v_row.is_deleted THEN
+        RETURN jsonb_build_object('status', 'IGNORED_DELETED', 'message', to_jsonb(v_row));
+    END IF;
+
+    IF v_row.content_current IS DISTINCT FROM v_content
+       AND v_row.discord_edited_at IS NOT NULL
+       AND (v_incoming_edited IS NULL OR v_incoming_edited <= v_row.discord_edited_at) THEN
+        UPDATE public.discord_messages
+        SET last_received_at = now()
+        WHERE message_id = v_message_id
+        RETURNING * INTO v_row;
+        RETURN jsonb_build_object('status', 'STALE', 'message', to_jsonb(v_row));
+    END IF;
+
+    IF v_row.content_current IS DISTINCT FROM v_content THEN
+        INSERT INTO public.message_revisions (
+            message_id, revision_number, content_text, discord_edited_at
+        )
+        VALUES (
+            v_message_id, v_row.edit_count + 1,
+            v_row.content_current, v_incoming_edited
+        );
+
+        UPDATE public.discord_messages
+        SET content_current = v_content,
+            discord_edited_at = coalesce(v_incoming_edited, v_row.discord_edited_at),
+            content_original = coalesce(nullif(v_row.content_original, ''), p_event->>'content_original', v_content),
+            edit_count = v_row.edit_count + 1,
+            parser_status = 'PENDING',
+            last_received_at = now()
+        WHERE message_id = v_message_id
+        RETURNING * INTO v_row;
+
+        RETURN jsonb_build_object('status', 'UPDATED', 'message', to_jsonb(v_row));
+    END IF;
+
+    UPDATE public.discord_messages
+    SET discord_edited_at = greatest(v_incoming_edited, v_row.discord_edited_at),
+        last_received_at = now()
+    WHERE message_id = v_message_id
+    RETURNING * INTO v_row;
+
+    RETURN jsonb_build_object('status', 'UNCHANGED', 'message', to_jsonb(v_row));
+END;
+$function$;
