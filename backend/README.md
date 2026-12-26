@@ -95,17 +95,17 @@ Unknown emoji observations are written through `si_record_unknown_emoji(...)`, n
 
 ## Supabase transient failures
 
-The core retries only its idempotent message/discovery/parse RPC calls on recognized
-transient connection or availability errors. Retries are bounded to three total
-attempts with exponential backoff and jitter. Permission, schema, validation and
-constraint errors are raised immediately. Do not wrap arbitrary database writes
-in a generic retry loop: a timed-out INSERT may already have committed.
+The core retries only idempotent message/discovery/parse RPC calls and the
+schema-backed W/F/L snapshot RPC on recognized transient connection or
+availability errors. Retries are bounded to three total attempts with
+exponential backoff and jitter. Permission, schema, validation and constraint
+errors are raised immediately. Do not wrap arbitrary database writes in a
+generic retry loop: a timed-out INSERT may already have committed.
 
-The current W/F/L snapshot write is an INSERT and is intentionally not retried
-inside the repository because the table does not yet enforce a stable idempotency
-key. The Discord adapter must surface a failed event for retry/reconciliation;
-duplicate-safe snapshot persistence is a separate schema-backed follow-up.
-
+W/F/L snapshots use a generated UTC-second bucket and a unique key per
+message/reaction/bucket. Duplicate gateway deliveries are upserted; within one
+second, only the newest capture timestamp wins. Older out-of-order snapshots
+return STALE and do not trigger analytics refresh.
 
 ### Atomic analytics publication (applied)
 
