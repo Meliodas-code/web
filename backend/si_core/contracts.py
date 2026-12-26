@@ -21,7 +21,10 @@ def validate_reaction_event(event: dict[str, Any]) -> dict[str, Any]:
     missing=sorted(required-event.keys())
     if missing: raise ValueError(f"Missing reaction event fields: {', '.join(missing)}")
     if not event["is_completed_trade_channel"]: raise ValueError("W/F/L reactions are only accepted for completed-trade channel posts")
-    count = int(event["count"])
+    raw_count = event["count"]
+    if isinstance(raw_count, bool) or not isinstance(raw_count, int):
+        raise ValueError("Reaction count must be an integer")
+    count = raw_count
     if count < 0: raise ValueError("Reaction count cannot be negative")
     captured_at = event.get("captured_at")
     if captured_at is None:
