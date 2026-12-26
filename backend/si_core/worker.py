@@ -27,7 +27,7 @@ def run_incremental_analytics_for_units(
     """Refresh only affected units after a new/edit/delete/reaction event."""
     ids = sorted({int(value) for value in unit_ids if int(value) > 0})
     if not ids:
-        return {"units_refreshed": 0, "units_skipped": 0}
+        return {"units_refreshed": 0, "units_skipped": 0, "units_failed": 0}
 
     client = repository.client
     units = client.table("units").select("id,nombre,nombre_en,valor").in_("id", ids).execute().data or []
