@@ -11,3 +11,7 @@ testpaths = ["tests"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8,<9"]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["si_core*", "discord_adapter*"]
