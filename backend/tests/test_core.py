@@ -570,3 +570,84 @@ def test_repository_persists_supplied_reaction_capture_time():
         "m1", "completed", "W", 3, "2026-12-26T12:00:00+01:00"
     )
     assert client.payload["captured_at"] == "2026-12-26T11:00:00+00:00"
+
+def test_idempotent_retry_retries_transient_database_code_with_jitter():
+    from si_core.resilience import execute_idempotent
+
+    class TemporaryDatabaseError(Exception):
+        code = "57P03"
+
+    calls = []
+    delays = []
+    def operation():
+        calls.append(True)
+        if len(calls) < 3:
+            raise TemporaryDatabaseError("database restarting")
+        return "ok"
+
+    result = execute_idempotent(
+        operation,
+        max_attempts=3,
+        base_delay=0.1,
+        max_delay=1.0,
+        sleep=delays.append,
+        jitter=lambda low, high: high,
+    )
+
+    assert result == "ok"
+    assert len(calls) == 3
+    assert delays == [0.1, 0.2]
+
+
+def test_idempotent_retry_does_not_retry_permanent_database_error():
+    from si_core.resilience import execute_idempotent
+
+    class PermanentDatabaseError(Exception):
+        code = "42501"
+
+    calls = []
+    def operation():
+        calls.append(True)
+        raise PermanentDatabaseError("permission denied")
+
+    try:
+        execute_idempotent(operation, sleep=lambda _delay: None)
+    except PermanentDatabaseError:
+        pass
+    else:
+        raise AssertionError("Permanent database errors must be raised immediately")
+
+    assert len(calls) == 1
+
+
+def test_idempotent_retry_recognizes_http_503_but_not_bad_request():
+    from si_core.resilience import is_transient_database_error
+
+    class HttpError(Exception):
+        def __init__(self, status_code):
+            self.status_code = status_code
+
+    assert is_transient_database_error(HttpError(503))
+    assert not is_transient_database_error(HttpError(400))
+
+
+def test_idempotent_retry_stops_after_configured_attempt_limit():
+    from si_core.resilience import execute_idempotent
+
+    class TemporaryDatabaseError(Exception):
+        code = "53300"
+
+    calls = []
+    try:
+        execute_idempotent(
+            lambda: (calls.append(True), (_ for _ in ()).throw(TemporaryDatabaseError()))[1],
+            max_attempts=2,
+            sleep=lambda _delay: None,
+            jitter=lambda low, high: low,
+        )
+    except TemporaryDatabaseError:
+        pass
+    else:
+        raise AssertionError("Retry limit must propagate the final error")
+
+    assert len(calls) == 2
