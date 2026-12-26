@@ -24,14 +24,18 @@ Ignore other guilds/channels. No user allowlist is required. The owner manages e
 
 Copy `.env.example` to `.env` in the trusted backend environment. The Discord IDs are already configured. Keep `DISCORD_TOKEN`, `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` private. Never commit `.env`, print secret values in logs, or expose the service-role key to the browser.
 
-## Windows quick start (available after Discord adapter implementation)
+## Windows quick start
 
-The final bot package will provide two double-click files:
-1. `CONFIGURAR_BOT.bat` installs dependencies and opens the local `.env` file in Notepad.
-2. Paste `DISCORD_TOKEN`, `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`, save and close.
-3. Double-click `INICIAR_BOT.bat` to start the bot.
+1. Install Python 3.11 or newer once.
+2. Double-click `CONFIGURAR_BOT.bat`.
+3. In Notepad, fill `DISCORD_TOKEN`, `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`; save and close. W/F/L emoji labels default to `W`, `F`, `L`; if the server uses custom emoji, set `SI_W_EMOJI`, `SI_F_EMOJI`, `SI_L_EMOJI` to the exact emoji name or ID.
+4. Double-click `INICIAR_BOT.bat` and leave its window open.
 
-The actual bot entry point and these scripts are still pending implementation. Do not try to start the bot before those files exist. The local `.env` must never be uploaded to GitHub.
+The setup script does not overwrite an existing `.env`. The service-role key stays in this local Python process and must never be uploaded to GitHub.
+
+## Adapter status and current limits
+
+The live adapter forwards create/edit/delete events and W/F/L reaction snapshots to the existing service, serializes message operations per message, retries bounded transient/service retry statuses, and retries the durable PENDING parser queue every 60 seconds. It only listens to the configured guild/channels. Bounded offline history recovery is not implemented yet; if the bot is offline, messages missed during that period are not automatically backfilled. W/F/L defaults are literal reaction names; configure the three `SI_*_EMOJI` values if your server uses different custom emoji.
 
 ## Supabase migration status
 
