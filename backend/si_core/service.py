@@ -108,6 +108,42 @@ class SorcererIntelligenceService:
             "warnings": parsed.warnings,
         }
 
+    def reprocess_pending_queue(self, limit: int = 200) -> dict[str, int]:
+        """Retry durable PENDING parser rows left by interrupted/failed processing.
+
+        Each row is isolated: one poison message cannot block later messages.
+        PostgreSQL edit_count locking makes a concurrent edit safe to re-read.
+        """
+        rows = self.repository.list_pending_messages(limit=limit)
+        affected_unit_ids: set[int] = set()
+        processed = 0
+        review = 0
+        failed = 0
+        for row in rows:
+            message_id = str(row["message_id"])
+            try:
+                affected_unit_ids.update(self.repository.get_unit_ids_for_message(message_id))
+                source_kind = self._source_kind_for_channel(str(row["channel_id"]))
+                parsed = self.repository.reprocess_message(message_id, source_kind=source_kind)
+                affected_unit_ids.update(
+                    item["unit_id"] for item in parsed.offered_items + parsed.requested_items
+                )
+                if parsed.parser_status == "PARSED":
+                    processed += 1
+                else:
+                    review += 1
+            except Exception:
+                # Keep the database row PENDING; a later bounded pass can retry it.
+                failed += 1
+        if affected_unit_ids:
+            run_incremental_analytics_for_units(self.repository, affected_unit_ids)
+        return {
+            "scanned": len(rows),
+            "processed": processed,
+            "review": review,
+            "failed": failed,
+        }
+
     def reprocess_review_queue(self, limit: int = 200) -> dict[str, int]:
         rows = (self.repository.client.table("discord_messages").select("message_id,channel_id")
             .eq("parser_status", "REVIEW").eq("is_deleted", False)
