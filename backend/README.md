@@ -91,3 +91,17 @@ project and verified. No frontend or public role calls these RPCs.
 
 ### Atomic unknown-emoji discovery (applied and verified)
 Unknown emoji observations are written through `si_record_unknown_emoji(...)`, not a client-side SELECT/INSERT/UPDATE sequence. PostgreSQL locks the discovery row and stores a unique `(discovery_id, message_id)` observation, so duplicate Discord deliveries and concurrent messages cannot double-count the same pair. Existing `sample_message_ids` were backfilled into the observation table where the referenced Discord messages still existed; the display sample remains capped at 100 IDs. Migration `20261226003000_sorcerer_emoji_discovery_atomicity.sql` is applied to the linked Supabase project and verified. RLS is enabled, public roles have no table access or RPC execution, and `service_role` has the required table, sequence and function privileges.
+
+
+## Supabase transient failures
+
+The core retries only its idempotent message/discovery/parse RPC calls on recognized
+transient connection or availability errors. Retries are bounded to three total
+attempts with exponential backoff and jitter. Permission, schema, validation and
+constraint errors are raised immediately. Do not wrap arbitrary database writes
+in a generic retry loop: a timed-out INSERT may already have committed.
+
+The current W/F/L snapshot write is an INSERT and is intentionally not retried
+inside the repository because the table does not yet enforce a stable idempotency
+key. The Discord adapter must surface a failed event for retry/reconciliation;
+duplicate-safe snapshot persistence is a separate schema-backed follow-up.
