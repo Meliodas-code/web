@@ -1,5 +1,5 @@
 from __future__ import annotations
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
 MESSAGE_FIELDS={"message_id","guild_id","channel_id","author_discord_id","author_name","content_original","content_current","discord_created_at"}
@@ -21,5 +21,20 @@ def validate_reaction_event(event: dict[str, Any]) -> dict[str, Any]:
     missing=sorted(required-event.keys())
     if missing: raise ValueError(f"Missing reaction event fields: {', '.join(missing)}")
     if not event["is_completed_trade_channel"]: raise ValueError("W/F/L reactions are only accepted for completed-trade channel posts")
-    if int(event["count"])<0: raise ValueError("Reaction count cannot be negative")
-    return {**event,"message_id":str(event["message_id"]),"channel_id":str(event["channel_id"]),"count":int(event["count"])}
+    count = int(event["count"])
+    if count < 0: raise ValueError("Reaction count cannot be negative")
+    captured_at = event.get("captured_at")
+    if captured_at is None:
+        captured = datetime.now(timezone.utc)
+    else:
+        captured = datetime.fromisoformat(str(captured_at).replace("Z", "+00:00"))
+        if captured.tzinfo is None:
+            raise ValueError("captured_at must include a timezone")
+        captured = captured.astimezone(timezone.utc)
+    return {
+        **event,
+        "message_id": str(event["message_id"]),
+        "channel_id": str(event["channel_id"]),
+        "count": count,
+        "captured_at": captured.isoformat(),
+    }
