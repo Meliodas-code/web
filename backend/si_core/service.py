@@ -160,13 +160,23 @@ class SorcererIntelligenceService:
             [{"key": category, "count": event["count"]}],
             min_votes=1,
         )
-        self.repository.save_reaction_snapshot(
+        snapshot_status = self.repository.save_reaction_snapshot(
             message_id=event["message_id"],
             channel_id=event["channel_id"],
             reaction_key=category,
             reaction_count=event["count"],
             captured_at=event["captured_at"],
         )
+        if snapshot_status == "SOURCE_NOT_READY":
+            return {
+                "status": "RETRY_AFTER_MESSAGE_INGEST",
+                "reason": "source_message_not_ingested",
+            }
+        if snapshot_status == "SOURCE_DELETED":
+            return {"status": "IGNORED", "reason": "source_message_deleted"}
+        if snapshot_status == "STALE":
+            return {"status": "IGNORED", "reason": "stale_reaction_snapshot"}
+
         affected_unit_ids = self.repository.get_unit_ids_for_message(str(event["message_id"]))
         if affected_unit_ids:
             run_incremental_analytics_for_units(self.repository, affected_unit_ids)
