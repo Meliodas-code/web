@@ -651,3 +651,79 @@ def test_idempotent_retry_stops_after_configured_attempt_limit():
         raise AssertionError("Retry limit must propagate the final error")
 
     assert len(calls) == 2
+
+
+def test_analytics_publication_uses_single_atomic_rpc_and_stable_daily_key():
+    from si_core.repository import SupabaseRepository
+
+    class RpcCall:
+        def execute(self):
+            return type("Response", (), {"data": {
+                "status": "PUBLISHED", "unit_id": 7, "prediction_id": 91,
+                "history_action": "INSERTED",
+            }})()
+
+    class Client:
+        def __init__(self):
+            self.calls = []
+        def rpc(self, name, args):
+            self.calls.append((name, args))
+            return RpcCall()
+
+    client = Client()
+    repository = SupabaseRepository(client)
+    forecast = calculate_unit_forecast(7, 100, {
+        "offers": 12, "looking_for": 15, "observation_count": 12,
+        "avg_parser_confidence": 0.9,
+    })
+    repository.persist_unit_analytics(
+        {"id": 7, "nombre": "Unit Seven", "valor": 100},
+        {"offers": 12, "looking_for": 15, "confirmed_trades": 2,
+         "unique_users": 5, "observation_count": 12, "avg_parser_confidence": 0.9},
+        forecast,
+        "2026-12-26",
+    )
+
+    assert len(client.calls) == 1
+    name, args = client.calls[0]
+    assert name == "si_publish_unit_analytics"
+    assert args["p_unit_id"] == 7
+    assert args["p_calculation_date"] == "2026-12-26"
+    assert set(args) == {
+        "p_unit_id", "p_calculation_date", "p_market_history",
+        "p_market_statistics", "p_prediction", "p_prediction_history",
+        "p_recommendation",
+    }
+    assert args["p_market_history"]["period_start"] == "2026-12-26"
+    assert args["p_prediction"]["estimated_value"] == forecast["estimated_value"]
+    assert args["p_prediction_history"]["evaluation_status"] == "PENDING"
+
+
+def test_analytics_publication_rejects_invalid_atomic_rpc_response():
+    from si_core.repository import SupabaseRepository
+
+    class RpcCall:
+        def execute(self):
+            return type("Response", (), {"data": {"status": "PARTIAL"}})()
+
+    class Client:
+        def rpc(self, name, _args):
+            assert name == "si_publish_unit_analytics"
+            return RpcCall()
+
+    forecast = calculate_unit_forecast(7, 100, {
+        "offers": 0, "looking_for": 0, "observation_count": 0,
+        "avg_parser_confidence": 0.0,
+    })
+    try:
+        SupabaseRepository(Client()).persist_unit_analytics(
+            {"id": 7, "nombre": "Unit Seven", "valor": 100},
+            {"offers": 0, "looking_for": 0, "confirmed_trades": 0,
+             "unique_users": 0, "observation_count": 0, "avg_parser_confidence": 0.0},
+            forecast,
+            "2026-12-26",
+        )
+    except RuntimeError as exc:
+        assert "si_publish_unit_analytics" in str(exc)
+    else:
+        raise AssertionError("Invalid publication responses must fail loudly")
