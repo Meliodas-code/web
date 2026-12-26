@@ -89,3 +89,12 @@ If the adapter behaves unexpectedly, stop its process first. Disable the schedul
 - [ ] Keep execution restricted to `service_role`; the function is
   `SECURITY INVOKER` and must not be exposed to anon/authenticated.
 - [ ] Never let analytics write `units.valor` or `unit_votes`.
+
+
+## W/F/L snapshot deduplication
+
+- [ ] Confirm migration `20261226030000_sorcerer_reaction_snapshot_idempotency.sql` is applied.
+- [ ] The adapter must send the current full W/F/L count and the UTC timestamp captured when the gateway event arrived.
+- [ ] Duplicate events in the same UTC second update one snapshot row; an older out-of-order event returns `STALE` and must not trigger analytics refresh.
+- [ ] Source message existence, channel match and deletion state are rechecked inside the RPC.
+- [ ] Do not insert directly into `trade_reaction_snapshots`; use the core repository method.
