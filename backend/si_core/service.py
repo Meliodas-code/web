@@ -151,19 +151,31 @@ class SorcererIntelligenceService:
         affected_unit_ids: set[int] = set()
         processed = 0
         still_review = 0
+        failed = 0
         for row in rows:
             message_id = str(row["message_id"])
-            affected_unit_ids.update(self.repository.get_unit_ids_for_message(message_id))
-            source_kind = self._source_kind_for_channel(str(row["channel_id"]))
-            parsed = self.repository.reprocess_message(message_id, source_kind=source_kind)
-            affected_unit_ids.update(item["unit_id"] for item in parsed.offered_items + parsed.requested_items)
-            if parsed.parser_status == "PARSED":
-                processed += 1
-            else:
-                still_review += 1
+            try:
+                affected_unit_ids.update(self.repository.get_unit_ids_for_message(message_id))
+                source_kind = self._source_kind_for_channel(str(row["channel_id"]))
+                parsed = self.repository.reprocess_message(message_id, source_kind=source_kind)
+                affected_unit_ids.update(
+                    item["unit_id"] for item in parsed.offered_items + parsed.requested_items
+                )
+                if parsed.parser_status == "PARSED":
+                    processed += 1
+                else:
+                    still_review += 1
+            except Exception:
+                # A single malformed/stale row must not stop the rest of the manual queue.
+                failed += 1
         if affected_unit_ids:
             run_incremental_analytics_for_units(self.repository, affected_unit_ids)
-        return {"scanned": len(rows), "processed": processed, "still_review": still_review}
+        return {
+            "scanned": len(rows),
+            "processed": processed,
+            "still_review": still_review,
+            "failed": failed,
+        }
 
     def handle_reaction_snapshot(self, raw_event: dict[str, Any]) -> dict[str, Any]:
         event = validate_reaction_event(raw_event)
