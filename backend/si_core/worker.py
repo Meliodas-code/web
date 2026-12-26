@@ -252,32 +252,39 @@ def _prediction_value_at_horizon(
     return value
 
 
-def evaluate_due_predictions(repository: SupabaseRepository) -> dict[str, Any]:
-    """Evaluate matured forecasts against the official value at the exact horizon."""
+def evaluate_due_predictions(repository: SupabaseRepository, limit: int = 1000) -> dict[str, Any]:
+    """Evaluate a bounded batch of matured forecasts; isolate row failures and claim pending rows."""
     client = repository.client
     now = datetime.now(timezone.utc)
-    pending = _pages(
+    bounded_limit = max(1, min(int(limit), 1000))
+    pending = (
         client.table("prediction_history")
         .select("id,prediction_id,unit_id,official_value_at_issue,predicted_value,predicted_trend,horizon_days,issued_at,evaluation_revision")
         .eq("evaluation_status", "PENDING")
+        .order("issued_at")
+        .range(0, bounded_limit - 1)
+        .execute().data or []
     )
 
     due_rows: list[dict[str, Any]] = []
     not_due = 0
+    failed = 0
     for row in pending:
-        issued = datetime.fromisoformat(str(row["issued_at"]).replace("Z", "+00:00"))
-        if issued.tzinfo is None:
-            issued = issued.replace(tzinfo=timezone.utc)
-        if now < issued.astimezone(timezone.utc) + timedelta(days=int(row["horizon_days"])):
-            not_due += 1
-        else:
-            due_rows.append(row)
+        try:
+            issued = datetime.fromisoformat(str(row["issued_at"]).replace("Z", "+00:00"))
+            if issued.tzinfo is None:
+                issued = issued.replace(tzinfo=timezone.utc)
+            if now < issued.astimezone(timezone.utc) + timedelta(days=int(row["horizon_days"])):
+                not_due += 1
+            else:
+                due_rows.append(row)
+        except (KeyError, TypeError, ValueError, OverflowError):
+            failed += 1
 
-    # Read only audited value changes between the oldest due issue and now.
-    # Current units.valor is deliberately not used: it may have changed after maturity.
     audit_rows_by_unit: dict[int, list[dict[str, Any]]] = {}
+    audit_failed_units: set[int] = set()
     if due_rows:
-        unit_ids = sorted({int(row["unit_id"]) for row in due_rows})
+        unit_ids = sorted({int(row["unit_id"]) for row in due_rows if row.get("unit_id") is not None})
         oldest_issue = min(
             datetime.fromisoformat(str(row["issued_at"]).replace("Z", "+00:00"))
             .replace(tzinfo=timezone.utc)
@@ -287,52 +294,83 @@ def evaluate_due_predictions(repository: SupabaseRepository) -> dict[str, Any]:
         )
         for offset in range(0, len(unit_ids), 100):
             batch = unit_ids[offset:offset + 100]
-            audits = _pages(
-                client.table("value_change_audit").select("id,unit_id,new_value,changed_at")
-                .in_("unit_id", batch)
-                .gte("changed_at", oldest_issue.isoformat())
-                .lte("changed_at", now.isoformat())
-                .order("changed_at", desc=True)
-                .order("id", desc=True)
-            )
-            for audit in audits:
-                audit_rows_by_unit.setdefault(int(audit["unit_id"]), []).append(audit)
+            try:
+                audits = _pages(
+                    client.table("value_change_audit").select("id,unit_id,new_value,changed_at")
+                    .in_("unit_id", batch)
+                    .gte("changed_at", oldest_issue.isoformat())
+                    .lte("changed_at", now.isoformat())
+                    .order("changed_at", desc=True)
+                    .order("id", desc=True)
+                )
+                for audit in audits:
+                    audit_rows_by_unit.setdefault(int(audit["unit_id"]), []).append(audit)
+            except Exception:
+                audit_failed_units.update(batch)
 
     evaluated = 0
     not_evaluable = 0
+    already_claimed = 0
     for row in due_rows:
-        unit_id = int(row["unit_id"])
-        if int(row["official_value_at_issue"]) <= 0:
-            client.table("prediction_history").update({
-                "evaluation_status": "NOT_EVALUABLE",
-                "evaluation_date": now.isoformat(),
-                "evaluation_notes": "No había un valor oficial válido al emitir esta predicción.",
-            }).eq("id", row["id"]).execute()
-            not_evaluable += 1
-            continue
+        try:
+            unit_id = int(row["unit_id"])
+            if unit_id in audit_failed_units:
+                failed += 1
+                continue
+            if int(row["official_value_at_issue"]) <= 0:
+                update = {
+                    "evaluation_status": "NOT_EVALUABLE",
+                    "evaluation_date": now.isoformat(),
+                    "evaluation_notes": "No había un valor oficial válido al emitir esta predicción.",
+                }
+            else:
+                actual = _prediction_value_at_horizon(row, audit_rows_by_unit.get(unit_id, []))
+                base = int(row["official_value_at_issue"])
+                delta = (actual - base) / base
+                observed = "UP" if delta >= 0.04 else "DOWN" if delta <= -0.04 else "STABLE"
+                predicted = int(row["predicted_value"])
+                absolute_error = abs(predicted - actual)
+                percentage_error = absolute_error / base * 100
+                predicted_delta = (predicted - base) / base
+                predicted_direction = "UP" if predicted_delta >= 0.04 else "DOWN" if predicted_delta <= -0.04 else "STABLE"
+                update = {
+                    "evaluation_status": "EVALUATED",
+                    "evaluation_date": now.isoformat(),
+                    "observed_trend": observed,
+                    "actual_value": actual,
+                    "absolute_error": absolute_error,
+                    "percentage_error": round(percentage_error, 2),
+                    "was_correct": predicted_direction == observed,
+                    "evaluation_notes": (
+                        "Evaluación frente al valor oficial registrado al cumplirse el horizonte; "
+                        "los cambios posteriores al vencimiento se excluyen. No implica causalidad."
+                    ),
+                }
 
-        actual = _prediction_value_at_horizon(row, audit_rows_by_unit.get(unit_id, []))
-        base = int(row["official_value_at_issue"])
-        delta = (actual - base) / base
-        observed = "UP" if delta >= 0.04 else "DOWN" if delta <= -0.04 else "STABLE"
-        predicted = int(row["predicted_value"])
-        absolute_error = abs(predicted - actual)
-        percentage_error = absolute_error / base * 100
-        predicted_delta = (predicted - base) / base
-        predicted_direction = "UP" if predicted_delta >= 0.04 else "DOWN" if predicted_delta <= -0.04 else "STABLE"
-        client.table("prediction_history").update({
-            "evaluation_status": "EVALUATED",
-            "evaluation_date": now.isoformat(),
-            "observed_trend": observed,
-            "actual_value": actual,
-            "absolute_error": absolute_error,
-            "percentage_error": round(percentage_error, 2),
-            "was_correct": predicted_direction == observed,
-            "evaluation_notes": (
-                "Evaluación frente al valor oficial registrado al cumplirse el horizonte; "
-                "los cambios posteriores al vencimiento se excluyen. No implica causalidad."
-            ),
-        }).eq("id", row["id"]).execute()
-        evaluated += 1
+            # Conditional transition prevents concurrent workers from overwriting a completed result.
+            saved = (
+                client.table("prediction_history").update(update)
+                .eq("id", row["id"])
+                .eq("evaluation_status", "PENDING")
+                .select("id")
+                .execute().data or []
+            )
+            if not saved:
+                already_claimed += 1
+            elif update["evaluation_status"] == "NOT_EVALUABLE":
+                not_evaluable += 1
+            else:
+                evaluated += 1
+        except Exception:
+            # Leave this row PENDING so a later bounded run can retry it.
+            failed += 1
 
-    return {"evaluated": evaluated, "not_due": not_due, "not_evaluable": not_evaluable}
+    return {
+        "scanned": len(pending),
+        "evaluated": evaluated,
+        "not_due": not_due,
+        "not_evaluable": not_evaluable,
+        "already_claimed": already_claimed,
+        "failed": failed,
+        "has_more": len(pending) == bounded_limit,
+    }
