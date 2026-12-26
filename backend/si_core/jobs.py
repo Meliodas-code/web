@@ -23,6 +23,8 @@ def main() -> None:
     evaluated = evaluate_due_predictions(repository)
     published = run_daily_analytics(repository)
     print({"prediction_evaluation": evaluated, "daily_publication": published})
+    if int(evaluated.get("failed", 0)) > 0:
+        raise SystemExit("Prediction evaluation completed partially; pending rows remain retryable.")
     if int(published.get("units_failed", 0)) > 0:
         raise SystemExit("Daily analytics completed partially; failed units must be retried on the next run.")
 
