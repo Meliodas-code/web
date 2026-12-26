@@ -311,6 +311,7 @@ def evaluate_due_predictions(repository: SupabaseRepository, limit: int = 1000) 
     evaluated = 0
     not_evaluable = 0
     already_claimed = 0
+    failure_details: list[dict[str, Any]] = []
     for row in due_rows:
         try:
             unit_id = int(row["unit_id"])
@@ -361,9 +362,10 @@ def evaluate_due_predictions(repository: SupabaseRepository, limit: int = 1000) 
                 not_evaluable += 1
             else:
                 evaluated += 1
-        except Exception:
+        except Exception as exc:
             # Leave this row PENDING so a later bounded run can retry it.
             failed += 1
+            failure_details.append({"prediction_history_id": row.get("id"), "error": str(exc)[:300]})
 
     return {
         "scanned": len(pending),
@@ -372,5 +374,6 @@ def evaluate_due_predictions(repository: SupabaseRepository, limit: int = 1000) 
         "not_evaluable": not_evaluable,
         "already_claimed": already_claimed,
         "failed": failed,
+        "failure_details": failure_details,
         "has_more": len(pending) == bounded_limit,
     }
