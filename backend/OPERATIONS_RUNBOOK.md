@@ -20,6 +20,16 @@ This runbook covers the safe hand-off from the current feature branch to a later
 - [ ] Enable only the required Discord intents and channel permissions. Do not grant Administrator.
 - [ ] Confirm the adapter calls the core service methods and does not parse messages or write directly to Supabase.
 
+## Outage recovery
+
+- [ ] Keep `DISCORD_RECOVERY_ENABLED=false` for the first live run unless recovery is explicitly needed.
+- [ ] If enabled, begin with a 24-hour lookback and a 500-message per-channel cap; never exceed the hard 1000 cap.
+- [ ] Confirm recovery scans oldest-to-newest and do not overlap with another scan.
+- [ ] Confirm a scan that hits its cap is reported incomplete and never runs deletion reconciliation.
+- [ ] Confirm only a complete scan compares stored non-deleted candidates with Discord history; a stored message is soft-deleted only after Discord returns definitive NotFound from `fetch_message`.
+- [ ] Confirm W/F/L recovery sends current counts, including zeros, with a UTC capture timestamp.
+- [ ] Remember that messages created and deleted entirely during downtime cannot be recovered from Discord history.
+
 ## First controlled ingestion
 
 Use a small, supervised test in the configured channels:
