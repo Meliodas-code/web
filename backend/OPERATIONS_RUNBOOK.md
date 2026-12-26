@@ -30,6 +30,18 @@ This runbook covers the safe hand-off from the current feature branch to a later
 - [ ] Confirm W/F/L recovery sends current counts, including zeros, with a UTC capture timestamp.
 - [ ] Remember that messages created and deleted entirely during downtime cannot be recovered from Discord history.
 
+## Prediction evaluation recovery
+
+- [ ] Confirm the daily output includes `prediction_evaluation.failed`.
+- [ ] If the daily job fails because evaluation rows failed, inspect the Actions
+  logs and correct the underlying database/connectivity/permission issue.
+- [ ] Re-run the workflow after the issue is corrected. Failed rows remain
+  `PENDING`; successful rows are not overwritten by concurrent workers.
+- [ ] Evaluation processes at most 1000 pending rows per run and reports
+  `has_more` when the batch limit is reached.
+- [ ] Verify evaluation uses the audited official value at exact maturity and
+  ignores value changes recorded after that maturity.
+
 ## W/F/L and analytics partial-failure recovery
 
 - [ ] Treat `RETRY_ANALYTICS` as an incomplete event, even though its message
