@@ -246,6 +246,10 @@ class SupabaseRepository:
         """Persist a W/F/L full-count snapshot idempotently in PostgreSQL."""
         if reaction_key not in {"W", "F", "L"}:
             raise ValueError("Only W/F/L reaction snapshots can be stored")
+        if isinstance(reaction_count, bool) or not isinstance(reaction_count, int):
+            raise ValueError("Reaction count must be an integer")
+        if reaction_count < 0:
+            raise ValueError("Reaction count cannot be negative")
         observed_at = _as_utc_datetime(captured_at) if captured_at else datetime.now(timezone.utc)
         response = execute_idempotent(lambda: self.client.rpc(
             "si_save_reaction_snapshot",
@@ -253,7 +257,7 @@ class SupabaseRepository:
                 "p_message_id": str(message_id),
                 "p_channel_id": str(channel_id),
                 "p_reaction_key": reaction_key,
-                "p_reaction_count": int(reaction_count),
+                "p_reaction_count": reaction_count,
                 "p_captured_at": observed_at.isoformat(),
             },
         ).execute()).data
