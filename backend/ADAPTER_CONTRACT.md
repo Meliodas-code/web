@@ -166,3 +166,18 @@ The bot needs View Channel, Read Message History and access to the configured ch
   verified in the linked Supabase project. The RPCs are invoker-security
   functions and executable only by `service_role`; never expose that key to
   the browser.
+
+
+## Transient Supabase failures
+
+The core performs bounded retries (three attempts maximum, exponential backoff
+with jitter) only for the idempotent RPCs that save message state, unknown-emoji
+observations and parse results. Permanent errors (permissions, schema, invalid
+payloads, constraints) fail immediately and must be logged without secrets.
+
+The adapter must not acknowledge an event as successfully processed when a core
+call raises. It should retain/retry the event through its own durable/recovery
+mechanism, while preserving per-message ordering. Do not add a blanket retry
+around every database operation: an INSERT can commit even when its response is
+lost. In particular, W/F/L snapshot INSERTs are not retried by the core until
+database-level deduplication is added.
