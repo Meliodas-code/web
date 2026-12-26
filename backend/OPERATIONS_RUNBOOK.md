@@ -30,6 +30,19 @@ This runbook covers the safe hand-off from the current feature branch to a later
 - [ ] Confirm W/F/L recovery sends current counts, including zeros, with a UTC capture timestamp.
 - [ ] Remember that messages created and deleted entirely during downtime cannot be recovered from Discord history.
 
+## W/F/L and analytics partial-failure recovery
+
+- [ ] Treat `RETRY_ANALYTICS` as an incomplete event, even though its message
+  or reaction snapshot may already have been persisted.
+- [ ] Retry the original idempotent event within the adapter's bounded policy;
+  for W/F/L preserve the original gateway `captured_at`.
+- [ ] Check the `analytics_refresh.units_failed` count in service results.
+- [ ] Confirm incremental refresh continues after one unit fails.
+- [ ] Confirm the daily full reconciliation reports `PARTIAL` and the GitHub
+  Actions job fails visibly when one or more units cannot be published.
+- [ ] Re-run the daily workflow after fixing transient connectivity or schema/
+  permission issues; never interpret a partial publication as success.
+
 ## Durable pending-message recovery
 
 - [ ] Confirm the adapter calls `service.reprocess_pending_queue(limit=200)`
