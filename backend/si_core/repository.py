@@ -7,6 +7,7 @@ from supabase import Client
 
 from .models import EmojiMapping, ParseResult
 from .parser import parse_trade_message
+from .resilience import execute_idempotent
 
 
 def _utc_now() -> str:
@@ -80,9 +81,9 @@ class SupabaseRepository:
 
     def save_message(self, event: dict[str, Any]) -> dict[str, Any]:
         """Serialize message creation/edits in PostgreSQL under a row lock."""
-        response = self.client.rpc(
+        response = execute_idempotent(lambda: self.client.rpc(
             "si_save_discord_message", {"p_event": event}
-        ).execute().data
+        ).execute()).data
         if isinstance(response, list):
             response = response[0] if response else None
         if not isinstance(response, dict) or not isinstance(response.get("message"), dict):
@@ -96,13 +97,13 @@ class SupabaseRepository:
         for token in set(tokens):
             emoji_id, unicode_token = _custom_parts(token)
             emoji_type = "CUSTOM" if emoji_id else "UNICODE"
-            response = self.client.rpc("si_record_unknown_emoji", {
+            response = execute_idempotent(lambda: self.client.rpc("si_record_unknown_emoji", {
                 "p_emoji_type": emoji_type,
                 "p_discord_emoji_id": emoji_id,
                 "p_raw_emoji_string": None if emoji_id else token,
                 "p_normalized_unicode": None if emoji_id else unicode_token,
                 "p_message_id": str(message_id),
-            }).execute().data
+            }).execute()).data
             if isinstance(response, list):
                 response = response[0] if response else None
             if not isinstance(response, dict) or response.get("status") not in {
@@ -114,7 +115,7 @@ class SupabaseRepository:
                       expected_edit_count: int) -> str:
         """Atomically persist parser metadata and its current trades_log row."""
         parser_status = "PROCESSED" if result.parser_status == "PARSED" else "REVIEW"
-        response = self.client.rpc("si_persist_message_parse", {
+        response = execute_idempotent(lambda: self.client.rpc("si_persist_message_parse", {
             "p_message_id": str(message_id),
             "p_expected_edit_count": int(expected_edit_count),
             "p_message_type": result.message_type,
@@ -122,7 +123,7 @@ class SupabaseRepository:
             "p_confidence": result.confidence,
             "p_parser_version": result.parser_version,
             "p_trade_payload": result.as_trade_log_payload(),
-        }).execute().data
+        }).execute()).data
         if isinstance(response, list):
             response = response[0] if response else None
         if not isinstance(response, dict):
