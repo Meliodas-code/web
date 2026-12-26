@@ -33,34 +33,118 @@ def run_incremental_analytics_for_units(
     units = client.table("units").select("id,nombre,nombre_en,valor").in_("id", ids).execute().data or []
     refreshed = 0
     skipped = 0
+    failed = 0
 
     for unit in units:
-        unit_id = int(unit["id"])
         try:
-            official_value = int(unit["valor"])
-        except (TypeError, ValueError):
-            skipped += 1
-            continue
-        if official_value <= 0:
-            skipped += 1
-            continue
+            try:
+                unit_id = int(unit["id"])
+                try:
+                    official_value = int(unit["valor"])
+                except (TypeError, ValueError):
+                    skipped += 1
+                    continue
+                if official_value <= 0:
+                    skipped += 1
+                    continue
 
-        select_fields = (
-            "id,discord_message_id,trade_type,offered_items,requested_items,"
-            "confidence_score,is_current_version"
-        )
-        offered_rows = _pages(
-            client.table("trades_log").select(select_fields)
+                select_fields = (
+                    "id,discord_message_id,trade_type,offered_items,requested_items,"
+                    "confidence_score,is_current_version"
+                )
+                offered_rows = _pages(
+                    client.table("trades_log").select(select_fields)
+                    .eq("is_current_version", True)
+                    .contains("offered_items", [{"unit_id": unit_id}])
+                )
+                requested_rows = _pages(
+                    client.table("trades_log").select(select_fields)
+                    .eq("is_current_version", True)
+                    .contains("requested_items", [{"unit_id": unit_id}])
+                )
+                trade_by_id = {int(row["id"]): row for row in offered_rows + requested_rows}
+                trades = list(trade_by_id.values())
+                message_ids = sorted({
+                    str(row["discord_message_id"])
+                    for row in trades if row.get("discord_message_id")
+                })
+
+                author_by_message: dict[str, str] = {}
+                active_message_ids: set[str] = set()
+                for offset in range(0, len(message_ids), 100):
+                    batch = message_ids[offset:offset + 100]
+                    messages = client.table("discord_messages").select(
+                        "message_id,author_discord_id,is_deleted,parser_status"
+                    ).in_("message_id", batch).execute().data or []
+                    for message in messages:
+                        message_id = str(message["message_id"])
+                        author_by_message[message_id] = str(message.get("author_discord_id") or "")
+                        if not message.get("is_deleted", False) and message.get("parser_status") == "PROCESSED":
+                            active_message_ids.add(message_id)
+
+                trades = [
+                    row for row in trades
+                    if row.get("discord_message_id")
+                    and str(row["discord_message_id"]) in active_message_ids
+                ]
+                for row in trades:
+                    row["author_discord_id"] = author_by_message.get(str(row["discord_message_id"]), "")
+
+                completed_ids = [
+                    str(row["discord_message_id"]) for row in trades
+                    if row.get("trade_type") == "AGREEMENT" and row.get("discord_message_id")
+                ]
+                wfl_by_message: dict[str, list[dict[str, Any]]] = {}
+                for offset in range(0, len(completed_ids), 100):
+                    batch = completed_ids[offset:offset + 100]
+                    snapshots = _pages(
+                        client.table("trade_reaction_snapshots")
+                        .select("message_id,reaction_key,reaction_count,captured_at")
+                        .in_("message_id", batch)
+                        .order("captured_at", desc=True)
+                    )
+                    latest: dict[tuple[str, str], dict[str, Any]] = {}
+                    for snap in snapshots:
+                        key = (str(snap["message_id"]), str(snap["reaction_key"]).upper())
+                        latest.setdefault(key, snap)
+                    for (message_id, reaction_key), snap in latest.items():
+                        wfl_by_message.setdefault(message_id, []).append({
+                            "reaction_key": reaction_key,
+                            "reaction_count": int(snap["reaction_count"]),
+                        })
+
+                observations = build_unit_observations(trades, wfl_by_message)
+                observation = observations.get(unit_id, {
+                    "offers": 0, "looking_for": 0, "reported_agreements": 0,
+                    "confirmed_trades": 0, "unique_users": 0, "observation_count": 0,
+                    "avg_parser_confidence": 0.0,
+                    "wfl_summary": {"sufficient_data": False, "w": 0, "f": 0, "l": 0,
+                                    "total": 0, "win_pct": None, "fair_pct": None, "lose_pct": None},
+                })
+                forecast = calculate_unit_forecast(unit_id, official_value, observation)
+                repository.persist_unit_analytics(unit, observation, forecast, calculation_date)
+                refreshed += 1
+
+
+            except Exception:
+                failed += 1
+        return {"units_refreshed": refreshed, "units_skipped": skipped, "units_failed": failed}
+
+
+    def run_daily_analytics(repository: SupabaseRepository) -> dict[str, Any]:
+        """Build and publish one UTC-day snapshot for every unit with a valid official value.
+
+        Intended for a private scheduled worker, never for a browser/client request.
+        """
+        client = repository.client
+        today = datetime.now(timezone.utc).date().isoformat()
+
+        units = _pages(client.table("units").select("id,nombre,nombre_en,valor"))
+        trades = _pages(
+            client.table("trades_log")
+            .select("id,discord_message_id,trade_type,offered_items,requested_items,confidence_score,is_current_version")
             .eq("is_current_version", True)
-            .contains("offered_items", [{"unit_id": unit_id}])
         )
-        requested_rows = _pages(
-            client.table("trades_log").select(select_fields)
-            .eq("is_current_version", True)
-            .contains("requested_items", [{"unit_id": unit_id}])
-        )
-        trade_by_id = {int(row["id"]): row for row in offered_rows + requested_rows}
-        trades = list(trade_by_id.values())
         message_ids = sorted({
             str(row["discord_message_id"])
             for row in trades if row.get("discord_message_id")
@@ -85,132 +169,59 @@ def run_incremental_analytics_for_units(
             and str(row["discord_message_id"]) in active_message_ids
         ]
         for row in trades:
-            row["author_discord_id"] = author_by_message.get(str(row["discord_message_id"]), "")
+            row["author_discord_id"] = author_by_message.get(str(row.get("discord_message_id")), "")
 
-        completed_ids = [
-            str(row["discord_message_id"]) for row in trades
-            if row.get("trade_type") == "AGREEMENT" and row.get("discord_message_id")
-        ]
+        snapshots = _pages(
+            client.table("trade_reaction_snapshots")
+            .select("message_id,reaction_key,reaction_count,captured_at")
+            .order("captured_at", desc=True)
+        )
+        latest: dict[tuple[str, str], dict[str, Any]] = {}
+        for snap in snapshots:
+            key = (str(snap["message_id"]), str(snap["reaction_key"]).upper())
+            latest.setdefault(key, snap)
+
         wfl_by_message: dict[str, list[dict[str, Any]]] = {}
-        for offset in range(0, len(completed_ids), 100):
-            batch = completed_ids[offset:offset + 100]
-            snapshots = _pages(
-                client.table("trade_reaction_snapshots")
-                .select("message_id,reaction_key,reaction_count,captured_at")
-                .in_("message_id", batch)
-                .order("captured_at", desc=True)
-            )
-            latest: dict[tuple[str, str], dict[str, Any]] = {}
-            for snap in snapshots:
-                key = (str(snap["message_id"]), str(snap["reaction_key"]).upper())
-                latest.setdefault(key, snap)
-            for (message_id, reaction_key), snap in latest.items():
-                wfl_by_message.setdefault(message_id, []).append({
-                    "reaction_key": reaction_key,
-                    "reaction_count": int(snap["reaction_count"]),
-                })
+        for (message_id, reaction_key), snap in latest.items():
+            wfl_by_message.setdefault(message_id, []).append({
+                "reaction_key": reaction_key,
+                "reaction_count": int(snap["reaction_count"]),
+            })
 
         observations = build_unit_observations(trades, wfl_by_message)
-        observation = observations.get(unit_id, {
-            "offers": 0, "looking_for": 0, "reported_agreements": 0,
-            "confirmed_trades": 0, "unique_users": 0, "observation_count": 0,
-            "avg_parser_confidence": 0.0,
-            "wfl_summary": {"sufficient_data": False, "w": 0, "f": 0, "l": 0,
-                            "total": 0, "win_pct": None, "fair_pct": None, "lose_pct": None},
-        })
-        forecast = calculate_unit_forecast(unit_id, official_value, observation)
-        repository.persist_unit_analytics(unit, observation, forecast, calculation_date)
-        refreshed += 1
+        published = 0
+        skipped = 0
+        failed = 0
+        for unit in units:
+            try:
+                unit_id = int(unit["id"])
+                official_value = int(unit["valor"])
+            except (KeyError, TypeError, ValueError):
+                skipped += 1
+                continue
+            if official_value <= 0:
+                skipped += 1
+                continue
+            observation = observations.get(unit_id, {
+                "offers": 0, "looking_for": 0, "reported_agreements": 0,
+                "confirmed_trades": 0, "unique_users": 0, "observation_count": 0,
+                "avg_parser_confidence": 0.0,
+                "wfl_summary": {"sufficient_data": False, "w": 0, "f": 0, "l": 0,
+                                "total": 0, "win_pct": None, "fair_pct": None, "lose_pct": None},
+            })
+            forecast = calculate_unit_forecast(unit_id, official_value, observation)
+            repository.persist_unit_analytics(unit, observation, forecast, today)
+            published += 1
 
-    return {"units_refreshed": refreshed, "units_skipped": skipped}
 
-
-def run_daily_analytics(repository: SupabaseRepository) -> dict[str, Any]:
-    """Build and publish one UTC-day snapshot for every unit with a valid official value.
-
-    Intended for a private scheduled worker, never for a browser/client request.
-    """
-    client = repository.client
-    today = datetime.now(timezone.utc).date().isoformat()
-
-    units = _pages(client.table("units").select("id,nombre,nombre_en,valor"))
-    trades = _pages(
-        client.table("trades_log")
-        .select("id,discord_message_id,trade_type,offered_items,requested_items,confidence_score,is_current_version")
-        .eq("is_current_version", True)
-    )
-    message_ids = sorted({
-        str(row["discord_message_id"])
-        for row in trades if row.get("discord_message_id")
-    })
-
-    author_by_message: dict[str, str] = {}
-    active_message_ids: set[str] = set()
-    for offset in range(0, len(message_ids), 100):
-        batch = message_ids[offset:offset + 100]
-        messages = client.table("discord_messages").select(
-            "message_id,author_discord_id,is_deleted,parser_status"
-        ).in_("message_id", batch).execute().data or []
-        for message in messages:
-            message_id = str(message["message_id"])
-            author_by_message[message_id] = str(message.get("author_discord_id") or "")
-            if not message.get("is_deleted", False) and message.get("parser_status") == "PROCESSED":
-                active_message_ids.add(message_id)
-
-    trades = [
-        row for row in trades
-        if row.get("discord_message_id")
-        and str(row["discord_message_id"]) in active_message_ids
-    ]
-    for row in trades:
-        row["author_discord_id"] = author_by_message.get(str(row.get("discord_message_id")), "")
-
-    snapshots = _pages(
-        client.table("trade_reaction_snapshots")
-        .select("message_id,reaction_key,reaction_count,captured_at")
-        .order("captured_at", desc=True)
-    )
-    latest: dict[tuple[str, str], dict[str, Any]] = {}
-    for snap in snapshots:
-        key = (str(snap["message_id"]), str(snap["reaction_key"]).upper())
-        latest.setdefault(key, snap)
-
-    wfl_by_message: dict[str, list[dict[str, Any]]] = {}
-    for (message_id, reaction_key), snap in latest.items():
-        wfl_by_message.setdefault(message_id, []).append({
-            "reaction_key": reaction_key,
-            "reaction_count": int(snap["reaction_count"]),
-        })
-
-    observations = build_unit_observations(trades, wfl_by_message)
-    published = 0
-    skipped = 0
-    for unit in units:
-        try:
-            unit_id = int(unit["id"])
-            official_value = int(unit["valor"])
-        except (KeyError, TypeError, ValueError):
-            skipped += 1
-            continue
-        if official_value <= 0:
-            skipped += 1
-            continue
-        observation = observations.get(unit_id, {
-            "offers": 0, "looking_for": 0, "reported_agreements": 0,
-            "confirmed_trades": 0, "unique_users": 0, "observation_count": 0,
-            "avg_parser_confidence": 0.0,
-            "wfl_summary": {"sufficient_data": False, "w": 0, "f": 0, "l": 0,
-                            "total": 0, "win_pct": None, "fair_pct": None, "lose_pct": None},
-        })
-        forecast = calculate_unit_forecast(unit_id, official_value, observation)
-        repository.persist_unit_analytics(unit, observation, forecast, today)
-        published += 1
-
+        except Exception:
+            failed += 1
     return {
-        "status": "COMPLETED",
+        "status": "COMPLETED" if failed == 0 else "PARTIAL",
         "calculation_date": today,
         "units_published": published,
         "units_skipped": skipped,
+        "units_failed": failed,
         "units_with_observations": len(observations),
         "model_version": "SI-MARKET-1.0",
     }
