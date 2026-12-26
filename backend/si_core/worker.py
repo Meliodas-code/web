@@ -215,8 +215,34 @@ def run_daily_analytics(repository: SupabaseRepository) -> dict[str, Any]:
         "model_version": "SI-MARKET-1.0",
     }
 
+def _prediction_value_at_horizon(
+    prediction: dict[str, Any], audit_rows: list[dict[str, Any]]
+) -> int:
+    """Resolve the official value at maturity from the audited value-change timeline."""
+    issued = datetime.fromisoformat(str(prediction["issued_at"]).replace("Z", "+00:00"))
+    if issued.tzinfo is None:
+        issued = issued.replace(tzinfo=timezone.utc)
+    issued = issued.astimezone(timezone.utc)
+    maturity = issued + timedelta(days=int(prediction["horizon_days"]))
+    value = int(prediction["official_value_at_issue"])
+
+    # Every official value update is forced through si_update_unit_value(), which
+    # writes value_change_audit in the same transaction as the units.valor update.
+    eligible: list[tuple[datetime, int, int]] = []
+    for audit in audit_rows:
+        changed = datetime.fromisoformat(str(audit["changed_at"]).replace("Z", "+00:00"))
+        if changed.tzinfo is None:
+            changed = changed.replace(tzinfo=timezone.utc)
+        changed = changed.astimezone(timezone.utc)
+        if issued < changed <= maturity:
+            eligible.append((changed, int(audit.get("id", 0)), int(audit["new_value"])))
+    if eligible:
+        value = max(eligible, key=lambda item: (item[0], item[1]))[2]
+    return value
+
+
 def evaluate_due_predictions(repository: SupabaseRepository) -> dict[str, Any]:
-    """Evaluate matured forecasts against the current official unit value snapshot."""
+    """Evaluate matured forecasts against the official value at the exact horizon."""
     client = repository.client
     now = datetime.now(timezone.utc)
     pending = _pages(
@@ -224,34 +250,57 @@ def evaluate_due_predictions(repository: SupabaseRepository) -> dict[str, Any]:
         .select("id,prediction_id,unit_id,official_value_at_issue,predicted_value,predicted_trend,horizon_days,issued_at,evaluation_revision")
         .eq("evaluation_status", "PENDING")
     )
-    unit_ids = sorted({int(row["unit_id"]) for row in pending})
-    current_values: dict[int, int] = {}
-    for offset in range(0, len(unit_ids), 100):
-        batch = unit_ids[offset:offset + 100]
-        rows = client.table("units").select("id,valor").in_("id", batch).execute().data or []
-        current_values.update({int(row["id"]): int(row["valor"]) for row in rows if row.get("valor") is not None})
 
-    evaluated = 0
+    due_rows: list[dict[str, Any]] = []
     not_due = 0
-    not_evaluable = 0
     for row in pending:
         issued = datetime.fromisoformat(str(row["issued_at"]).replace("Z", "+00:00"))
         if issued.tzinfo is None:
             issued = issued.replace(tzinfo=timezone.utc)
-        if now < issued + __import__("datetime").timedelta(days=int(row["horizon_days"])):
+        if now < issued.astimezone(timezone.utc) + timedelta(days=int(row["horizon_days"])):
             not_due += 1
-            continue
+        else:
+            due_rows.append(row)
+
+    # Read only audited value changes between the oldest due issue and now.
+    # Current units.valor is deliberately not used: it may have changed after maturity.
+    audit_rows_by_unit: dict[int, list[dict[str, Any]]] = {}
+    if due_rows:
+        unit_ids = sorted({int(row["unit_id"]) for row in due_rows})
+        oldest_issue = min(
+            datetime.fromisoformat(str(row["issued_at"]).replace("Z", "+00:00"))
+            .replace(tzinfo=timezone.utc)
+            if datetime.fromisoformat(str(row["issued_at"]).replace("Z", "+00:00")).tzinfo is None
+            else datetime.fromisoformat(str(row["issued_at"]).replace("Z", "+00:00")).astimezone(timezone.utc)
+            for row in due_rows
+        )
+        for offset in range(0, len(unit_ids), 100):
+            batch = unit_ids[offset:offset + 100]
+            audits = _pages(
+                client.table("value_change_audit").select("id,unit_id,new_value,changed_at")
+                .in_("unit_id", batch)
+                .gte("changed_at", oldest_issue.isoformat())
+                .lte("changed_at", now.isoformat())
+                .order("changed_at", desc=True)
+                .order("id", desc=True)
+            )
+            for audit in audits:
+                audit_rows_by_unit.setdefault(int(audit["unit_id"]), []).append(audit)
+
+    evaluated = 0
+    not_evaluable = 0
+    for row in due_rows:
         unit_id = int(row["unit_id"])
-        actual = current_values.get(unit_id)
-        if actual is None or int(row["official_value_at_issue"]) <= 0:
+        if int(row["official_value_at_issue"]) <= 0:
             client.table("prediction_history").update({
                 "evaluation_status": "NOT_EVALUABLE",
                 "evaluation_date": now.isoformat(),
-                "evaluation_notes": "No hay un valor oficial válido disponible para evaluar esta predicción.",
+                "evaluation_notes": "No había un valor oficial válido al emitir esta predicción.",
             }).eq("id", row["id"]).execute()
             not_evaluable += 1
             continue
 
+        actual = _prediction_value_at_horizon(row, audit_rows_by_unit.get(unit_id, []))
         base = int(row["official_value_at_issue"])
         delta = (actual - base) / base
         observed = "UP" if delta >= 0.04 else "DOWN" if delta <= -0.04 else "STABLE"
@@ -268,7 +317,10 @@ def evaluate_due_predictions(repository: SupabaseRepository) -> dict[str, Any]:
             "absolute_error": absolute_error,
             "percentage_error": round(percentage_error, 2),
             "was_correct": predicted_direction == observed,
-            "evaluation_notes": "Evaluación frente al valor oficial actual; no implica que la predicción haya causado el cambio.",
+            "evaluation_notes": (
+                "Evaluación frente al valor oficial registrado al cumplirse el horizonte; "
+                "los cambios posteriores al vencimiento se excluyen. No implica causalidad."
+            ),
         }).eq("id", row["id"]).execute()
         evaluated += 1
 
