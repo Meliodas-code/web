@@ -116,7 +116,7 @@ class SorcererIntelligenceService:
             "warnings": parsed.warnings,
         }
 
-    def reprocess_pending_queue(self, limit: int = 200) -> dict[str, int]:
+    def reprocess_pending_queue(self, limit: int = 200) -> dict[str, Any]:
         """Retry durable PENDING parser rows left by interrupted/failed processing.
 
         Each row is isolated: one poison message cannot block later messages.
@@ -152,7 +152,7 @@ class SorcererIntelligenceService:
             "failed": failed,
         }
 
-    def reprocess_review_queue(self, limit: int = 200) -> dict[str, int]:
+    def reprocess_review_queue(self, limit: int = 200) -> dict[str, Any]:
         rows = (self.repository.client.table("discord_messages").select("message_id,channel_id")
             .eq("parser_status", "REVIEW").eq("is_deleted", False)
             .order("received_at").limit(max(1, min(int(limit), 1000))).execute().data or [])
