@@ -578,6 +578,7 @@ def test_prediction_expiry_normalizes_naive_timestamp_to_utc():
 
 
 def test_due_prediction_evaluation_is_bounded_and_isolates_failed_rows():
+    from types import SimpleNamespace
     from datetime import datetime, timedelta, timezone
     from si_core.worker import evaluate_due_predictions
 
@@ -634,6 +635,7 @@ def test_due_prediction_evaluation_is_bounded_and_isolates_failed_rows():
 
 
 def test_due_prediction_evaluation_does_not_overwrite_concurrently_evaluated_row():
+    from types import SimpleNamespace
     from datetime import datetime, timedelta, timezone
     from si_core.worker import evaluate_due_predictions
 
