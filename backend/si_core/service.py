@@ -64,10 +64,10 @@ class SorcererIntelligenceService:
             return {"status": "IGNORED", "reason": "channel_not_configured"}
         affected_unit_ids = self.repository.get_unit_ids_for_message(str(message_id))
         self.repository.mark_message_deleted(str(message_id))
-        analytics_refresh = run_incremental_analytics_for_units(self.repository, affected_unit_ids)
+        analytics_refresh = run_incremental_analytics_for_units(self.repository, affected_unit_ids) or {}
         return {
             "status": "RETRY_ANALYTICS" if analytics_refresh.get("units_failed", 0) else "DELETED_FLAGGED",
-            "analytics_refresh": analytics_refresh,
+            **({"analytics_refresh": analytics_refresh} if analytics_refresh.get("units_failed", 0) else {}),
         }
 
     def get_recovery_candidates(
