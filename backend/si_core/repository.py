@@ -186,6 +186,24 @@ class SupabaseRepository:
         row = rows[0]
         return _unit_ids(row, "offered_items") | _unit_ids(row, "requested_items")
 
+    def list_recovery_candidates(
+        self, guild_id: str, channel_id: str, after: str, before: str, limit: int
+    ) -> list[dict[str, Any]]:
+        """List non-deleted stored messages in a bounded Discord recovery window."""
+        rows = (
+            self.client.table("discord_messages")
+            .select("message_id,guild_id,channel_id,discord_created_at")
+            .eq("guild_id", str(guild_id))
+            .eq("channel_id", str(channel_id))
+            .eq("is_deleted", False)
+            .gte("discord_created_at", after)
+            .lte("discord_created_at", before)
+            .order("discord_created_at")
+            .limit(max(1, min(int(limit), 1000)))
+            .execute().data or []
+        )
+        return rows
+
     def reprocess_review_queue(self, limit: int = 200) -> dict[str, int]:
         """Re-run messages awaiting manual emoji/format review after mappings change."""
         rows = (self.client.table("discord_messages").select("message_id")
