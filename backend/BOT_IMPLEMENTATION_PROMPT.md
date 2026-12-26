@@ -95,7 +95,7 @@ Handle raw reaction add/remove gateway events so the bot receives updates when t
 2. Confirm its guild/channel match the configured completed-trades source.
 3. Read the current total counts for the actual W/F/L reactions from the message; do not send a +1/-1 delta.
 4. Normalize the server's actual W/F/L emoji names or IDs to exactly `W`, `F`, or `L`.
-5. Call `service.handle_reaction_snapshot` with `message_id`, `guild_id`, `channel_id`, `emoji_key`, `count`, and `is_completed_trade_channel=True`.
+5. Capture an ISO-8601 UTC timestamp as soon as the raw gateway event is received, before scheduling or awaiting other work. Include it as `captured_at` when calling `service.handle_reaction_snapshot`, alongside `message_id`, `guild_id`, `channel_id`, `emoji_key`, `count`, and `is_completed_trade_channel=True`. This preserves event-observation order if asynchronous handlers finish out of order; do not generate the timestamp after fetching counts or immediately before the database write.
 
 Do not guess which emoji means W/F/L. Make the normalization mapping explicit and configurable in code/config, with safe documented defaults only if the real server emoji identity is known. If an emoji cannot be confidently normalized, ignore it and log a non-sensitive diagnostic.
 
