@@ -156,3 +156,47 @@ FOR EACH ROW EXECUTE FUNCTION public.si_guard_recommendation_consistency();
 REVOKE ALL ON FUNCTION public.si_validate_trade_payload_shape() FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON FUNCTION public.si_guard_prediction_history_consistency() FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON FUNCTION public.si_guard_recommendation_consistency() FROM PUBLIC, anon, authenticated, service_role;
+
+ 
+CREATE OR REPLACE FUNCTION public.si_guard_discord_message_identity()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path TO 'pg_catalog', 'public'
+AS $function$
+BEGIN
+  IF coalesce(NEW.message_id, '') !~ '^[0-9]+$'
+     OR coalesce(NEW.guild_id, '') !~ '^[0-9]+$'
+     OR coalesce(NEW.channel_id, '') !~ '^[0-9]+$'
+     OR coalesce(NEW.author_discord_id, '') !~ '^[0-9]+$' THEN
+    RAISE EXCEPTION 'Discord message, guild, channel and author IDs must be numeric snowflakes'
+      USING ERRCODE = '22023';
+  END IF;
+
+  IF NEW.discord_edited_at IS NOT NULL
+     AND NEW.discord_edited_at < NEW.discord_created_at THEN
+    RAISE EXCEPTION 'discord_edited_at cannot precede discord_created_at'
+      USING ERRCODE = '22023';
+  END IF;
+
+  IF TG_OP = 'UPDATE' AND (
+       NEW.message_id IS DISTINCT FROM OLD.message_id
+       OR NEW.guild_id IS DISTINCT FROM OLD.guild_id
+       OR NEW.channel_id IS DISTINCT FROM OLD.channel_id
+       OR NEW.author_discord_id IS DISTINCT FROM OLD.author_discord_id
+       OR NEW.discord_created_at IS DISTINCT FROM OLD.discord_created_at
+  ) THEN
+    RAISE EXCEPTION 'Discord message identity fields are immutable'
+      USING ERRCODE = '23514';
+  END IF;
+
+  RETURN NEW;
+END
+$function$;
+
+DROP TRIGGER IF EXISTS si_discord_message_identity_guard ON public.discord_messages;
+CREATE TRIGGER si_discord_message_identity_guard
+BEFORE INSERT OR UPDATE OF message_id, guild_id, channel_id, author_discord_id, discord_created_at, discord_edited_at
+ON public.discord_messages
+FOR EACH ROW EXECUTE FUNCTION public.si_guard_discord_message_identity();
+
+REVOKE ALL ON FUNCTION public.si_guard_discord_message_identity() FROM PUBLIC, anon, authenticated, service_role;
