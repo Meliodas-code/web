@@ -44,13 +44,13 @@ class SorcererIntelligenceService:
             return {"status": "RETRY", "reason": "message_changed_during_parse"}
         affected_unit_ids = set(previous_unit_ids)
         affected_unit_ids.update(item["unit_id"] for item in parsed.offered_items + parsed.requested_items)
-        analytics_refresh = run_incremental_analytics_for_units(self.repository, affected_unit_ids)
+        analytics_refresh = run_incremental_analytics_for_units(self.repository, affected_unit_ids) or {}
         return {
             "status": (
                 "RETRY_ANALYTICS" if analytics_refresh.get("units_failed", 0)
                 else "REVIEW" if parsed.parser_status != "PARSED" else "PROCESSED"
             ),
-            "analytics_refresh": analytics_refresh,
+            **({"analytics_refresh": analytics_refresh} if analytics_refresh.get("units_failed", 0) else {}),
             "message_type": parsed.message_type,
             "confidence": parsed.confidence,
             "unknown_emojis": parsed.unknown_emojis,
