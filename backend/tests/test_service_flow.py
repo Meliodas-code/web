@@ -207,6 +207,44 @@ def test_recovery_candidates_reject_unconfigured_channel_and_naive_dates():
         raise AssertionError("Timezone-naive recovery window must be rejected")
 
 
+def test_pending_queue_retries_rows_independently_and_keeps_failures_retryable(monkeypatch):
+    class PendingRepository(FakeRepository):
+        def list_pending_messages(self, limit):
+            assert limit == 50
+            return [
+                {"message_id": "bad-message", "channel_id": "trade"},
+                {"message_id": "good-message", "channel_id": "completed"},
+            ]
+
+        def get_unit_ids_for_message(self, message_id):
+            return {11} if message_id == "good-message" else set()
+
+        def reprocess_message(self, message_id, source_kind=None):
+            if message_id == "bad-message":
+                raise RuntimeError("temporary parser persistence failure")
+            assert source_kind == "COMPLETED_TRADE"
+            return _parsed()
+
+    repository = PendingRepository()
+    service = _service(repository)
+    analytics_calls = []
+    monkeypatch.setattr(
+        service_module,
+        "run_incremental_analytics_for_units",
+        lambda _repo, ids: analytics_calls.append(set(ids)),
+    )
+
+    result = service.reprocess_pending_queue(limit=50)
+
+    assert result == {
+        "scanned": 2,
+        "processed": 1,
+        "review": 0,
+        "failed": 1,
+    }
+    assert analytics_calls == [{11, 22}]
+
+
 def test_stale_reaction_snapshot_is_ignored_without_recalculating_analytics(monkeypatch):
     class Query:
         def select(self, *_args): return self
