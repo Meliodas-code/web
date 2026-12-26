@@ -93,6 +93,18 @@ service.handle_reaction_snapshot(event)
 
 The adapter must normalize the server's actual W/F/L reaction emoji names/IDs to W/F/L and ignore all other reactions. W/F/L is community sentiment only; it is not an attribute vote and does not prove execution.
 
+## Bounded outage recovery
+
+Live gateway events remain the default. Optional recovery is disabled unless `DISCORD_RECOVERY_ENABLED=true`. Suggested defaults: 24-hour lookback and 500 messages per channel (hard maximum 1000).
+
+After a fresh identify or a reconnect that cannot resume the previous session, scan each configured channel over one fixed UTC window, oldest-to-newest. Request one more than the configured maximum; if the extra message exists, the scan is incomplete and deletion reconciliation must be skipped. Do not run overlapping scans.
+
+Forward each extant message through `service.handle_message`. In the completed-trades channel, also forward current W/F/L counts, including zeros, through `service.handle_reaction_snapshot`; set `captured_at` immediately after reading those counts.
+
+Only after a complete history scan, call `service.get_recovery_candidates(channel_id, after, before, limit)`. For each stored candidate absent from the complete live history set, call Discord `fetch_message`; soft-delete through `service.handle_message_deleted` only after a definitive NotFound. Permission or transient errors make deletion reconciliation incomplete; never infer deletion from a partial scan.
+
+Recovery can restore extant messages and current reactions, and detect deletion of previously ingested messages. It cannot reconstruct content for a message created and deleted entirely while the bot was offline. The adapter must report this limitation and never perform unlimited history backfills.
+
 ## Manual emoji review
 
 Unknown emojis are recorded automatically and messages remain in REVIEW. The owner maps the emoji in Supabase and marks the mapping verified. The bot must not guess meanings or silently substitute a unit.
