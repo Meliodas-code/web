@@ -105,3 +105,26 @@ The current W/F/L snapshot write is an INSERT and is intentionally not retried
 inside the repository because the table does not yet enforce a stable idempotency
 key. The Discord adapter must surface a failed event for retry/reconciliation;
 duplicate-safe snapshot persistence is a separate schema-backed follow-up.
+
+
+### Atomic analytics publication (applied)
+
+Daily per-unit publication now calls `si_publish_unit_analytics(...)` once. The
+PostgreSQL function commits market history, market statistics, the active
+prediction, its pending evaluation record, and the trading recommendation in
+one transaction. It locks the corresponding `units` row to serialize concurrent
+publishers for the same unit, but never changes `units.valor`.
+
+The RPC is `SECURITY INVOKER` and execution is granted only to `service_role`.
+Its same-day upsert behavior makes an ambiguous network retry safe: market
+rows are upserted, the same day's prediction/recommendation are reused, and an
+unchanged pending evaluation is not duplicated. A changed forecast revises the
+single pending evaluation row. The RPC is wrapped in the bounded transient
+retry helper because its database operation is idempotent.
+
+Migrations `20261226020000_sorcerer_analytics_atomicity.sql` and
+`20261226021000_sorcerer_analytics_expiry_alignment.sql` have been applied to
+the linked Supabase project. A transaction-scoped test called the RPC twice
+for one unit/day and observed exactly one market-history row, one statistics
+row, one prediction, one pending history row and one recommendation; the test
+then rolled back all test writes.
