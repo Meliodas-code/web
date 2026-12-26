@@ -74,7 +74,7 @@ Only process reactions on posts in the completed-trades channel. For each W/F/L 
 
 Before forwarding a reaction, ensure the source post has been ingested through `service.handle_message(event)`. The reaction snapshot table has a foreign key to `discord_messages`; if the core returns `RETRY_AFTER_MESSAGE_INGEST`, fetch the original Discord message, ingest it, and retry the snapshot with the latest counts. Do not write a placeholder message or bypass the core.
 
-Required fields: `message_id`, `guild_id`, `channel_id`, `emoji_key` normalized exactly to `W`, `F` or `L`, `count` as the current total (not a delta), and `is_completed_trade_channel=True`.
+Required fields: `message_id`, `guild_id`, `channel_id`, `emoji_key` normalized exactly to `W`, `F` or `L`, `count` as the current total (not a delta), and `is_completed_trade_channel=True`. Also include `captured_at` as an ISO-8601 timestamp captured immediately when the raw gateway event is received, before asynchronous work begins. This lets the analytics worker choose the newest observed count even if handlers complete database writes out of order.
 
 ```python
 event = {
@@ -84,6 +84,7 @@ event = {
     "emoji_key": "W",
     "count": current_w_reaction_count,
     "is_completed_trade_channel": True,
+    "captured_at": gateway_event_received_at.isoformat(),
 }
 service.handle_reaction_snapshot(event)
 ```
