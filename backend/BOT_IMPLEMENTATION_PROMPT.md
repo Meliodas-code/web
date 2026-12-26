@@ -42,6 +42,22 @@ Never hardcode, print, commit, echo, or request secret values in chat. Do not cr
 
 The service-role key belongs only in the trusted Python process. It must never enter frontend code, browser bundles, Discord messages, logs, exception traces, or CI artifacts.
 
+## Required Windows one-click setup (owner experience)
+
+The owner uses Windows 11 and should not need to use a terminal or edit Python files.
+
+Deliver these two files in `backend/`:
+- `CONFIGURAR_BOT.bat`: create `.venv` if missing, install the backend and adapter dependencies, copy `.env.example` to `.env` only if `.env` does not exist, then open `.env` in Notepad. Show a short Spanish message telling the owner to paste the Discord token, Supabase URL and service-role key into the matching fields, save and close Notepad. Do not overwrite an existing `.env`.
+- `INICIAR_BOT.bat`: activate the existing virtual environment, validate that required settings exist without printing their values, and launch the adapter using its documented module entry point. Keep the console open and show readable Spanish errors if setup is incomplete. It must not create, reset or expose secrets.
+
+The final README setup must be exactly this simple:
+1. Install Python 3.11+ once.
+2. Double-click `CONFIGURAR_BOT.bat`.
+3. Paste the three secrets into Notepad and save.
+4. Double-click `INICIAR_BOT.bat`.
+
+The scripts must use paths relative to their own location, work when launched by double-click, avoid requiring Git or Node, and never write secrets to logs. Include `.env` and `.venv/` in the repository ignore rules. Add tests or static checks for missing .env, existing .env preservation, and safe secret validation. Do not claim the bot is ready until the adapter entry point and both scripts exist and tests pass.
+
 ## Existing core API
 
 Initialize one Supabase client, repository and service following the existing README and adapter contract:
