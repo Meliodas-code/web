@@ -209,15 +209,17 @@ class SupabaseRepository:
         }).eq("message_id", str(message_id)).execute()
 
     def save_reaction_snapshot(self, message_id: str, channel_id: str,
-                               reaction_key: str, reaction_count: int) -> None:
+                               reaction_key: str, reaction_count: int,
+                               captured_at: str | None = None) -> None:
         if reaction_key not in {"W", "F", "L"}:
             raise ValueError("Only W/F/L reaction snapshots can be stored")
+        observed_at = _as_utc_datetime(captured_at) if captured_at else None
         self.client.table("trade_reaction_snapshots").insert({
             "message_id": str(message_id),
             "channel_id": str(channel_id),
             "reaction_key": reaction_key,
             "reaction_count": int(reaction_count),
-            "captured_at": _utc_now(),
+            "captured_at": observed_at.isoformat() if observed_at else _utc_now(),
         }).execute()
 
 
