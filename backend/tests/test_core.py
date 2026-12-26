@@ -519,3 +519,54 @@ def test_prediction_evaluation_accepts_value_change_exactly_at_maturity():
         {"id": 7, "new_value": 125, "changed_at": "2026-01-08T12:00:00+00:00"},
     ]
     assert _prediction_value_at_horizon(prediction, audits) == 125
+
+
+def test_reaction_snapshot_timestamp_is_normalized_and_preserved():
+    event = validate_reaction_event({
+        "message_id": "m-time", "channel_id": "completed", "emoji_key": "W",
+        "count": 4, "is_completed_trade_channel": True,
+        "captured_at": "2026-12-26T13:00:00+01:00",
+    })
+    assert event["captured_at"] == "2026-12-26T12:00:00+00:00"
+
+
+def test_reaction_snapshot_rejects_timezone_naive_timestamp():
+    try:
+        validate_reaction_event({
+            "message_id": "m-time", "channel_id": "completed", "emoji_key": "W",
+            "count": 4, "is_completed_trade_channel": True,
+            "captured_at": "2026-12-26T12:00:00",
+        })
+    except ValueError as exc:
+        assert "timezone" in str(exc)
+    else:
+        raise AssertionError("Naive reaction timestamps must be rejected")
+
+
+def test_repository_persists_supplied_reaction_capture_time():
+    from si_core.repository import SupabaseRepository
+
+    class Insert:
+        def __init__(self, client):
+            self.client = client
+        def execute(self):
+            return None
+
+    class Table:
+        def __init__(self, client):
+            self.client = client
+        def insert(self, payload):
+            self.client.payload = payload
+            return Insert(self.client)
+
+    class Client:
+        payload = None
+        def table(self, name):
+            assert name == "trade_reaction_snapshots"
+            return Table(self)
+
+    client = Client()
+    SupabaseRepository(client).save_reaction_snapshot(
+        "m1", "completed", "W", 3, "2026-12-26T12:00:00+01:00"
+    )
+    assert client.payload["captured_at"] == "2026-12-26T11:00:00+00:00"
