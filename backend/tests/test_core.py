@@ -727,3 +727,52 @@ def test_analytics_publication_rejects_invalid_atomic_rpc_response():
         assert "si_publish_unit_analytics" in str(exc)
     else:
         raise AssertionError("Invalid publication responses must fail loudly")
+
+
+def test_wfl_snapshot_repository_uses_atomic_idempotent_rpc():
+    from si_core.repository import SupabaseRepository
+
+    class RpcCall:
+        def execute(self):
+            return type("Response", (), {"data": {"status": "SAVED", "snapshot_id": 12}})()
+
+    class Client:
+        def __init__(self):
+            self.call = None
+        def rpc(self, name, args):
+            self.call = (name, args)
+            return RpcCall()
+
+    client = Client()
+    status = SupabaseRepository(client).save_reaction_snapshot(
+        "message-1", "completed", "W", 0, "2026-12-26T13:00:00+01:00"
+    )
+    assert status == "SAVED"
+    name, args = client.call
+    assert name == "si_save_reaction_snapshot"
+    assert args["p_message_id"] == "message-1"
+    assert args["p_channel_id"] == "completed"
+    assert args["p_reaction_key"] == "W"
+    assert args["p_reaction_count"] == 0
+    assert args["p_captured_at"] == "2026-12-26T12:00:00+00:00"
+
+
+def test_wfl_snapshot_repository_rejects_unknown_rpc_status():
+    from si_core.repository import SupabaseRepository
+
+    class RpcCall:
+        def execute(self):
+            return type("Response", (), {"data": {"status": "BROKEN"}})()
+
+    class Client:
+        def rpc(self, *_args):
+            return RpcCall()
+
+    try:
+        SupabaseRepository(Client()).save_reaction_snapshot(
+            "message-1", "completed", "L", 1, "2026-12-26T12:00:00+00:00"
+        )
+    except RuntimeError as exc:
+        assert "si_save_reaction_snapshot" in str(exc)
+    else:
+        raise AssertionError("Unexpected snapshot RPC status must fail loudly")
