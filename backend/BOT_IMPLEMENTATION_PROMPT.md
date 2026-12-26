@@ -107,13 +107,27 @@ A zero count after removing the last reaction is a valid snapshot. Do not treat 
 
 W/F/L are community sentiment only. Never treat them as unit attribute votes or proof that a trade executed.
 
-## Startup, reconnects and historical messages
+## Startup, reconnects and bounded recovery
 
 The bot must reconnect safely and rely on Discord gateway resume behavior. Duplicate gateway deliveries are expected; the core is designed for idempotent message persistence.
 
-Do not silently perform an unlimited historical backfill on startup. If historical synchronization is implemented, make it an explicit opt-in setting with a conservative configurable limit, process oldest-to-newest, and document the impact. Default behavior should be live events only.
+Default behavior remains live events only. Implement bounded recovery behind explicit settings:
+- `DISCORD_RECOVERY_ENABLED=false` by default.
+- `DISCORD_RECOVERY_LOOKBACK_HOURS=24`.
+- `DISCORD_RECOVERY_MAX_MESSAGES_PER_CHANNEL=500` (hard cap 1000).
+- Run recovery once after a fresh gateway identify/startup and after a reconnect that cannot resume the previous session. Do not launch overlapping recovery jobs; resumed sessions should rely on replayed gateway events.
 
-After a reconnect, do not replay arbitrary channel history unless explicitly configured. For transient failures, use bounded exponential backoff with jitter and avoid infinite retry loops for validation, permission or schema errors.
+For each configured channel, use a fixed UTC window `[now - lookback, now]`. Fetch channel history oldest-to-newest with a limit of `max_messages + 1`. If the extra row exists, the window exceeded the cap: report recovery as incomplete and do not perform deletion reconciliation for that channel. Do not silently truncate and claim success.
+
+For every recovered live message, forward the current message body through `service.handle_message` in chronological order. The core's message RPC is idempotent and preserves the original stored content/revision history. Retry only bounded transient failures; stop and report permanent permission/schema/validation failures.
+
+For completed-trades messages, also read the current W/F/L reaction totals and send one snapshot for each configured W/F/L key, including zero counts. Use an ISO-8601 UTC `captured_at` recorded immediately after the current counts are read. Never use historical reaction deltas; the Discord API exposes current totals for this recovery.
+
+After a complete history scan only, call `service.get_recovery_candidates(channel_id, after, before, limit)` to retrieve non-deleted rows already stored in Supabase for that exact channel/window. For each stored candidate absent from the complete live history set, call Discord `fetch_message(message_id)`: only a definitive Discord NotFound result permits `service.handle_message_deleted(message_id, guild_id, channel_id)`. On Forbidden, rate-limit exhaustion or transient API errors, abort deletion reconciliation and report it incomplete. Never mark missing candidates deleted when the history scan hit its cap or failed partway through.
+
+This recovery can restore extant messages and their current reactions, and can mark previously ingested messages deleted. It cannot reconstruct a message that was both created and deleted entirely while the bot was offline, because Discord no longer exposes that content. Document this limitation.
+
+Use bounded exponential backoff with jitter for transient failures. Do not retry validation, permission or schema errors indefinitely. Never perform an unlimited historical backfill.
 
 ## Reliability and observability
 
