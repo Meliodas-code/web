@@ -50,6 +50,7 @@ See [ADAPTER_CONTRACT.md](./ADAPTER_CONTRACT.md) for complete event examples.
 - Delete: `service.handle_message_deleted(message_id, guild_id, channel_id)`. Soft-delete; do not erase records.
 - W/F/L: `service.handle_reaction_snapshot(event)` with normalized key `W`, `F` or `L` and the current count, not a delta. Only the completed-trades channel is accepted.
 - The core handles parsing, revision history, unknown-emoji discovery and incremental analytics. Do not write to Supabase directly from Discord handlers.
+- Optional outage recovery is disabled by default. When explicitly enabled, scan only a bounded recent window (recommended 24 hours / 500 messages per channel), oldest-to-newest. Use `service.get_recovery_candidates(channel_id, after, before, limit)` for safe deletion reconciliation only after a complete Discord history scan. Never mark messages deleted based on a partial scan. See `ADAPTER_CONTRACT.md`.
 - Use the official Discord bot account, `discord.py` on Python 3.11+, minimum channel permissions and no Administrator permission.
 
 ## Analytics and publication
