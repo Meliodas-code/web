@@ -133,6 +133,7 @@ def test_reaction_snapshot_forwards_gateway_observation_time_and_zero_count(monk
             self.saved = None
         def save_reaction_snapshot(self, **kwargs):
             self.saved = kwargs
+            return "SAVED"
         def get_unit_ids_for_message(self, _message_id):
             return set()
 
@@ -204,3 +205,37 @@ def test_recovery_candidates_reject_unconfigured_channel_and_naive_dates():
         assert "timezone" in str(exc)
     else:
         raise AssertionError("Timezone-naive recovery window must be rejected")
+
+
+def test_stale_reaction_snapshot_is_ignored_without_recalculating_analytics(monkeypatch):
+    class Query:
+        def select(self, *_args): return self
+        def eq(self, *_args): return self
+        def limit(self, *_args): return self
+        def execute(self):
+            return SimpleNamespace(data=[{
+                "message_id": "m-1", "channel_id": "completed", "is_deleted": False,
+            }])
+
+    class Client:
+        def table(self, _name): return Query()
+
+    class Repository:
+        client = Client()
+        def save_reaction_snapshot(self, **_kwargs):
+            return "STALE"
+
+    repository = Repository()
+    service = _service(repository)
+    analytics_calls = []
+    monkeypatch.setattr(
+        service_module, "run_incremental_analytics_for_units",
+        lambda *_args: analytics_calls.append(True),
+    )
+    result = service.handle_reaction_snapshot({
+        "message_id": "m-1", "guild_id": "guild", "channel_id": "completed",
+        "emoji_key": "W", "count": 2, "is_completed_trade_channel": True,
+        "captured_at": "2026-12-26T13:00:00+00:00",
+    })
+    assert result == {"status": "IGNORED", "reason": "stale_reaction_snapshot"}
+    assert analytics_calls == []
