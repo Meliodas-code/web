@@ -140,7 +140,7 @@ class SorcererBot(discord.Client):
 
     async def on_ready(self) -> None:
         LOGGER.info("Conectado como %s; servidor y canales configurados.", self.user)
-        if self.config["recovery_enabled"] and not self._has_connected:
+        if self.config["recovery_enabled"]:
             await self._recover_recent_history()
         self._has_connected = True
         if self._pending_task is None:
