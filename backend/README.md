@@ -65,6 +65,8 @@ individual failures; unresolved rows remain pending.
 Do not use the pending queue for `REVIEW` messages. Those intentionally require
 manual emoji/format review and should be reprocessed with
 `service.reprocess_review_queue(limit=200)` after a verified mapping change.
+Both queues isolate per-message failures and report a `failed` count, so one
+problematic row does not block the rest of the batch.
 If the initial message save fails before a row exists, the adapter must retain
 the gateway event and use the bounded Discord recovery procedure. A daily
 analytics run reconciles data if an incremental refresh failed after parsing
