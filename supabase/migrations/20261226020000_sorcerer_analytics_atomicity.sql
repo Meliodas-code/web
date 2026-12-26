@@ -125,7 +125,7 @@ begin
             coalesce(p_prediction->>'reasoning', ''),
             coalesce((p_prediction->>'sufficient_data')::boolean, false),
             true,
-            v_day_start + ((p_prediction->>'horizon_days')::integer * interval '1 day')
+            clock_timestamp() + ((p_prediction->>'horizon_days')::integer * interval '1 day')
         )
         returning id, created_at into v_prediction_id, v_prediction_created_at;
     else
@@ -231,7 +231,7 @@ begin
             coalesce((p_recommendation->>'sufficient_data')::boolean, false),
             p_recommendation->>'model_version',
             true,
-            v_day_start + ((p_prediction->>'horizon_days')::integer * interval '1 day')
+            v_prediction_created_at + ((p_prediction->>'horizon_days')::integer * interval '1 day')
         );
     else
         update public.trade_recommendations set
