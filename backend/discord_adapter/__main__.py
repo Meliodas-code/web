@@ -202,13 +202,24 @@ class SorcererBot(discord.Client):
             "is_completed_trade_channel": True,
             "captured_at": captured_at,
         }
-        result = await self._service_call(self.service.handle_reaction_snapshot, event)
-        if result.get("status") == "RETRY_AFTER_MESSAGE_INGEST":
-            await self._retry_message(self._message_event(message))
-            result = await self._service_call(self.service.handle_reaction_snapshot, event)
-        if result.get("status") == "RETRY_ANALYTICS":
-            result = await self._service_call(self.service.handle_reaction_snapshot, event)
-        return result
+        last_error: Exception | None = None
+        for attempt in range(3):
+            try:
+                result = await self._service_call(self.service.handle_reaction_snapshot, event)
+                if result.get("status") == "RETRY_AFTER_MESSAGE_INGEST":
+                    await self._retry_message(self._message_event(message))
+                    result = await self._service_call(self.service.handle_reaction_snapshot, event)
+                if result.get("status") != "RETRY_ANALYTICS":
+                    return result
+                last_error = RuntimeError("Core returned RETRY_ANALYTICS for reaction snapshot")
+            except (ValueError, TypeError):
+                raise
+            except Exception as exc:
+                last_error = exc
+            if attempt < 2:
+                await asyncio.sleep(2 ** attempt)
+        assert last_error is not None
+        raise last_error
 
     async def _handle_raw_reaction(self, payload: discord.RawReactionActionEvent) -> None:
         captured_at = datetime.now(timezone.utc).isoformat()
