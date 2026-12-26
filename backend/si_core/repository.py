@@ -244,12 +244,11 @@ class SupabaseRepository:
 
     def persist_unit_analytics(self, unit: dict[str, Any], observation: dict[str, Any],
                                forecast: dict[str, Any], calculation_date: str | None = None) -> None:
-        """Persist daily aggregates and forecasts. Never writes units.valor."""
-        from datetime import date, datetime, timedelta, timezone
-        from .analytics import (FORMULA_VERSION, MIN_MARKET_OBSERVATIONS, prediction_history_payload, build_market_statistics)
+        """Atomically publish all analytics rows for one unit through PostgreSQL."""
+        from datetime import date, datetime, timezone
+        from .analytics import FORMULA_VERSION, MIN_MARKET_OBSERVATIONS, prediction_history_payload, build_market_statistics
 
         day = calculation_date or datetime.now(timezone.utc).date().isoformat()
-        next_day = (date.fromisoformat(day) + timedelta(days=1)).isoformat()
         unit_id = int(unit["id"])
         offers = int(observation.get("offers", 0))
         looking = int(observation.get("looking_for", 0))
@@ -258,26 +257,20 @@ class SupabaseRepository:
         obs_count = int(observation.get("observation_count", 0))
         avg_confidence = float(observation.get("avg_parser_confidence", 0.0))
 
-        self.client.table("market_history").upsert({
-            "unit_id": unit_id, "period_start": day, "period_end": day,
-            "granularity": "DAILY", "total_offers": offers,
-            "total_lookings_for": looking, "unique_users_active": users,
-            "confirmed_trades": confirmed, "avg_confidence_score": avg_confidence,
-            "sufficient_data": obs_count >= MIN_MARKET_OBSERVATIONS, "formula_version": FORMULA_VERSION,
-        }, on_conflict="unit_id,period_start,granularity").execute()
-
-        stats = build_market_statistics(observation)
-        self.client.table("market_statistics").upsert({
-            "unit_id": unit_id, "calculation_date": day, **stats,
-        }, on_conflict="unit_id,calculation_date").execute()
-
-        # Expire relative to the actual publication time, not midnight at the
-        # start of the horizon's final date. This keeps the public row active
-        # for the complete horizon even when the daily job runs after 00:00 UTC.
-        issued_at = datetime.now(timezone.utc)
-        expiry = _prediction_expiry(int(forecast["horizon_days"]), issued_at)
+        market_history_payload = {
+            "period_start": day,
+            "period_end": day,
+            "granularity": "DAILY",
+            "total_offers": offers,
+            "total_lookings_for": looking,
+            "unique_users_active": users,
+            "confirmed_trades": confirmed,
+            "avg_confidence_score": avg_confidence,
+            "sufficient_data": obs_count >= MIN_MARKET_OBSERVATIONS,
+            "formula_version": FORMULA_VERSION,
+        }
+        market_statistics_payload = build_market_statistics(observation)
         prediction_payload = {
-            "unit_id": unit_id,
             "trend_direction": forecast["trend_direction"],
             "estimated_value": int(forecast["estimated_value"]),
             "confidence_score": float(forecast["confidence_score"]),
@@ -285,65 +278,38 @@ class SupabaseRepository:
             "model_version": forecast["model_version"],
             "reasoning": forecast["reasoning"],
             "sufficient_data": bool(forecast["sufficient_data"]),
-            "is_active": True, "expires_at": expiry,
         }
-        same_day = (self.client.table("predictions").select("id")
-            .eq("unit_id", unit_id).eq("model_version", forecast["model_version"])
-            .gte("created_at", day + "T00:00:00+00:00")
-            .lt("created_at", next_day + "T00:00:00+00:00")
-            .limit(1).execute().data)
-        self.client.table("predictions").update({"is_active": False}).eq(
-            "unit_id", unit_id).eq("is_active", True).execute()
-        if same_day:
-            prediction = self.client.table("predictions").update(prediction_payload).eq(
-                "id", same_day[0]["id"]).execute().data[0]
-        else:
-            prediction = self.client.table("predictions").insert(prediction_payload).execute().data[0]
-
         history_payload = prediction_history_payload(
             forecast, str(unit.get("nombre") or unit.get("nombre_en") or unit_id)
         )
-        history_rows = (self.client.table("prediction_history").select(
-            "id,evaluation_revision,predicted_value,predicted_trend,official_value_at_issue,horizon_days,model_version"
-        ).eq("prediction_id", prediction["id"])
-         .order("evaluation_revision", desc=True).limit(1).execute().data)
-        latest_history = history_rows[0] if history_rows else None
-        same_forecast = bool(latest_history) and (
-            int(latest_history["predicted_value"]) == int(history_payload["predicted_value"])
-            and latest_history["predicted_trend"] == history_payload["predicted_trend"]
-            and int(latest_history["official_value_at_issue"]) == int(history_payload["official_value_at_issue"])
-            and int(latest_history["horizon_days"]) == int(history_payload["horizon_days"])
-            and latest_history["model_version"] == history_payload["model_version"]
-        )
-        if not same_forecast:
-            history_payload["prediction_id"] = prediction["id"]
-            history_payload["evaluation_revision"] = (
-                int(latest_history["evaluation_revision"]) + 1 if latest_history else 1
-            )
-            self.client.table("prediction_history").insert(history_payload).execute()
-
-
         recommendation = forecast["recommendation"]
         recommendation_payload = {
-            "unit_id": unit_id, "action": recommendation["action"],
+            "action": recommendation["action"],
             "explanation": recommendation["explanation"],
             "confidence": float(recommendation["confidence"]),
             "sufficient_data": bool(forecast["sufficient_data"]),
             "model_version": forecast["model_version"],
-            "is_active": True, "expires_at": expiry,
         }
-        same_day_recommendation = (self.client.table("trade_recommendations").select("id")
-            .eq("unit_id", unit_id).eq("model_version", forecast["model_version"])
-            .gte("created_at", day + "T00:00:00+00:00")
-            .lt("created_at", next_day + "T00:00:00+00:00")
-            .limit(1).execute().data)
-        self.client.table("trade_recommendations").update({"is_active": False}).eq(
-            "unit_id", unit_id).eq("is_active", True).execute()
-        if same_day_recommendation:
-            self.client.table("trade_recommendations").update(recommendation_payload).eq(
-                "id", same_day_recommendation[0]["id"]).execute()
-        else:
-            self.client.table("trade_recommendations").insert(recommendation_payload).execute()
+
+        # This RPC is transactionally idempotent by (unit, calculation day,
+        # model version). Retrying after an ambiguous network timeout cannot
+        # create a second daily publication.
+        response = execute_idempotent(lambda: self.client.rpc(
+            "si_publish_unit_analytics",
+            {
+                "p_unit_id": unit_id,
+                "p_calculation_date": day,
+                "p_market_history": market_history_payload,
+                "p_market_statistics": market_statistics_payload,
+                "p_prediction": prediction_payload,
+                "p_prediction_history": history_payload,
+                "p_recommendation": recommendation_payload,
+            },
+        ).execute()).data
+        if isinstance(response, list):
+            response = response[0] if response else None
+        if not isinstance(response, dict) or response.get("status") != "PUBLISHED":
+            raise RuntimeError("si_publish_unit_analytics returned an invalid response")
 
     def process_message(self, event: dict[str, Any], source_kind: str) -> tuple[ParseResult | None, str]:
         saved = self.save_message(event)
