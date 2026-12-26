@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from .contracts import validate_message_event, validate_reaction_event
@@ -63,6 +64,24 @@ class SorcererIntelligenceService:
         if affected_unit_ids:
             run_incremental_analytics_for_units(self.repository, affected_unit_ids)
         return {"status": "DELETED_FLAGGED"}
+
+    def get_recovery_candidates(
+        self, channel_id: str, after: str, before: str, limit: int = 500
+    ) -> list[dict[str, Any]]:
+        """Return stored, non-deleted messages for bounded Discord reconciliation."""
+        channel_id = str(channel_id)
+        if channel_id not in {self.config.trade_channel_id, self.config.completed_trades_channel_id}:
+            raise ValueError("Recovery channel is not configured for Sorcerer Intelligence")
+        start = datetime.fromisoformat(str(after).replace("Z", "+00:00"))
+        end = datetime.fromisoformat(str(before).replace("Z", "+00:00"))
+        if start.tzinfo is None or end.tzinfo is None:
+            raise ValueError("Recovery window timestamps must include a timezone")
+        if start >= end:
+            raise ValueError("Recovery window start must be earlier than its end")
+        bounded_limit = max(1, min(int(limit), 1000))
+        return self.repository.list_recovery_candidates(
+            self.config.guild_id, channel_id, start.isoformat(), end.isoformat(), bounded_limit
+        )
 
     def _source_kind_for_channel(self, channel_id: str) -> str:
         if str(channel_id) == self.config.trade_channel_id:
