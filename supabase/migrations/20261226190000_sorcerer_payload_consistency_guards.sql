@@ -10,7 +10,7 @@ DECLARE
   v_item jsonb;
   v_items jsonb;
 BEGIN
-  IF NEW.trade_type NOT IN ('OFFER', 'AGREEMENT', 'TRADE_CONFIRMED') THEN
+  IF NEW.trade_type NOT IN ('OFFER', 'LOOKING_FOR', 'AGREEMENT', 'TRADE_CONFIRMED') THEN
     RAISE EXCEPTION 'Unsupported trade_type: %', NEW.trade_type USING ERRCODE = '22023';
   END IF;
 
