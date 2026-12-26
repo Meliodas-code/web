@@ -146,6 +146,7 @@ class SorcererIntelligenceService:
             channel_id=event["channel_id"],
             reaction_key=category,
             reaction_count=event["count"],
+            captured_at=event["captured_at"],
         )
         affected_unit_ids = self.repository.get_unit_ids_for_message(str(event["message_id"]))
         if affected_unit_ids:
