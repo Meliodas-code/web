@@ -70,7 +70,10 @@ problematic row does not block the rest of the batch.
 If the initial message save fails before a row exists, the adapter must retain
 the gateway event and use the bounded Discord recovery procedure. A daily
 analytics run reconciles data if an incremental refresh failed after parsing
-was committed.
+was committed. Incremental and daily refreshes isolate errors per unit and expose
+`units_failed`; a partial daily run causes the scheduled job to fail visibly.
+When an event handler returns `RETRY_ANALYTICS`, the adapter must retry the same
+idempotent message or reaction event (preserving W/F/L `captured_at`).
 
 ## Analytics and publication
 
