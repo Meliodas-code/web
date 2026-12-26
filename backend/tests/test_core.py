@@ -109,6 +109,13 @@ def test_market_statistics_liquidity_uses_confirmed_only():
     assert result["demand_supply_ratio"] == 2.0
 
 
+def test_market_statistics_liquidity_is_unknown_without_independent_confirmations():
+    result = build_market_statistics({
+        "offers": 10, "confirmed_trades": 0, "looking_for": 20, "observation_count": 10
+    })
+    assert result["liquidity_index"] is None
+
+
 def test_prediction_history_starts_pending():
     prediction = {"unit_id":7,"trend_direction":"UP","estimated_value":110,"official_value_at_issue":100,"horizon_days":7,"model_version":"test"}
     result = prediction_history_payload(prediction,"Unit Seven")
