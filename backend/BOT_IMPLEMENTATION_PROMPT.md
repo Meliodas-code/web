@@ -149,6 +149,23 @@ This recovery can restore extant messages and their current reactions, and can m
 
 Use bounded exponential backoff with jitter for transient failures. Do not retry validation, permission or schema errors indefinitely. Never perform an unlimited historical backfill.
 
+## Analytics retry signals
+
+The core may return `RETRY_ANALYTICS` after the message or W/F/L snapshot has
+already been persisted but one or more affected-unit analytics refreshes failed.
+The adapter must not acknowledge that event as complete. Retry the same original
+event within the bounded transient retry policy; message persistence and W/F/L
+snapshot writes are idempotent. For W/F/L, preserve the original gateway
+`captured_at` on retries so the database's message/key/UTC-second idempotency
+key and stale-event protection remain effective.
+
+Incremental analytics processes each affected unit independently and reports
+`units_failed`, so one bad unit does not block the rest. The scheduled full
+analytics reconciliation also isolates failures per unit and returns
+`status='PARTIAL'` with `units_failed`; the daily job exits unsuccessfully in
+that case so GitHub Actions exposes the failure. Do not mark a partial daily run
+as successful.
+
 ## Reliability and observability
 
 - Log event type, message ID, channel ID and service result status where useful.
