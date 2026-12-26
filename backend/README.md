@@ -128,3 +128,13 @@ the linked Supabase project. A transaction-scoped test called the RPC twice
 for one unit/day and observed exactly one market-history row, one statistics
 row, one prediction, one pending history row and one recommendation; the test
 then rolled back all test writes.
+
+
+### Atomic W/F/L snapshot persistence (applied)
+
+Migration `20261226030000_sorcerer_reaction_snapshot_idempotency.sql` adds a
+generated UTC-second bucket and a unique key per message/reaction/bucket. The
+`si_save_reaction_snapshot(...)` RPC uses an idempotent upsert, preserves the
+latest capture timestamp within a second, rejects stale observations, and
+rechecks source-message/channel/deletion state inside the transaction. It is
+`SECURITY INVOKER`; only `service_role` can execute it or write snapshots.
