@@ -200,11 +200,21 @@ observations and parse results. Permanent errors (permissions, schema, invalid
 payloads, constraints) fail immediately and must be logged without secrets.
 
 The adapter must not acknowledge an event as successfully processed when a core
-call raises. It should retain/retry the event through its own durable/recovery
-mechanism, while preserving per-message ordering. Do not add a blanket retry
-around every database operation: an INSERT can commit even when its response is
-lost. In particular, W/F/L snapshot INSERTs are not retried by the core until
-database-level deduplication is added.
+call raises or returns `RETRY`, `RETRY_AFTER_MESSAGE_INGEST` or
+`RETRY_ANALYTICS`. Retain/retry the original event through its durable/recovery
+mechanism, preserving per-message ordering. For W/F/L retries, preserve the
+original gateway `captured_at`; the database RPC deduplicates by message, key
+and UTC second and suppresses stale observations. The RPC itself is retried by
+the core only because this database idempotency key makes it safe. Do not add a
+blanket retry around non-idempotent database operations.
+
+Incremental analytics isolates failures per unit and returns `units_failed`.
+When the service returns `RETRY_ANALYTICS`, retry the same source event within
+the adapter's bounded retry policy; message persistence and W/F/L snapshot
+persistence are idempotent. The scheduled full analytics reconciliation is the
+backstop. The daily job exits unsuccessfully if any unit publication fails, so
+the problem is visible in GitHub Actions rather than silently reported as a
+successful run.
 
 
 ## Idempotent W/F/L persistence
