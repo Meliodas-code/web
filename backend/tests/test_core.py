@@ -602,7 +602,8 @@ def test_due_prediction_evaluation_is_bounded_and_isolates_failed_rows():
             self.filters.append((key, value)); return self
         def order(self, *_args, **_kwargs): return self
         def range(self, start, end):
-            assert start == 0 and end == 1
+            if self.table == "prediction_history":
+                assert start == 0 and end == 1
             return self
         def in_(self, *_args): return self
         def gte(self, *_args): return self
@@ -630,7 +631,9 @@ def test_due_prediction_evaluation_is_bounded_and_isolates_failed_rows():
 
     assert result == {
         "scanned": 2, "evaluated": 1, "not_due": 0, "not_evaluable": 0,
-        "already_claimed": 0, "failed": 1, "has_more": True,
+        "already_claimed": 0, "failed": 1,
+        "failure_details": [{"prediction_history_id": 1, "error": "temporary write failure"}],
+        "has_more": True,
     }
 
 
