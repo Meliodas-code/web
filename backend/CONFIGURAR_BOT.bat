@@ -10,7 +10,7 @@ echo.
 
 where py >nul 2>nul
 if %errorlevel%==0 (
-  py -3.11 -m venv .venv
+  py -3 -m venv .venv
 ) else (
   python -m venv .venv
 )
@@ -22,6 +22,12 @@ if errorlevel 1 (
 )
 
 call .venv\Scripts\activate.bat
+python -c "import sys; raise SystemExit(0 if sys.version_info >= (3,11) else 1)"
+if errorlevel 1 (
+  echo ERROR: Necesitas Python 3.11 o superior.
+  pause
+  exit /b 1
+)
 python -m pip install --upgrade pip
 if errorlevel 1 goto :error
 python -m pip install -e ".[dev]"
