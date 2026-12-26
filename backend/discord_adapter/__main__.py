@@ -42,6 +42,9 @@ def load_config() -> dict[str, Any]:
         "w_emoji": os.getenv("SI_W_EMOJI", "W").strip(),
         "f_emoji": os.getenv("SI_F_EMOJI", "F").strip(),
         "l_emoji": os.getenv("SI_L_EMOJI", "L").strip(),
+        "recovery_enabled": os.getenv("DISCORD_RECOVERY_ENABLED", "true").strip().lower() in {"1", "true", "yes", "on"},
+        "recovery_lookback_hours": int(os.getenv("DISCORD_RECOVERY_LOOKBACK_HOURS", "24")),
+        "recovery_max_messages": int(os.getenv("DISCORD_RECOVERY_MAX_MESSAGES_PER_CHANNEL", "500")),
     }
 
 
@@ -64,6 +67,8 @@ class SorcererBot(discord.Client):
         self.service = service
         self._message_locks: dict[str, asyncio.Lock] = {}
         self._pending_task: asyncio.Task | None = None
+        self._has_connected = False
+        self._recovery_lock = asyncio.Lock()
 
     def _allowed(self, guild_id: int | None, channel_id: int) -> bool:
         return (
@@ -135,8 +140,111 @@ class SorcererBot(discord.Client):
 
     async def on_ready(self) -> None:
         LOGGER.info("Conectado como %s; servidor y canales configurados.", self.user)
+        if self.config["recovery_enabled"] and not self._has_connected:
+            await self._recover_recent_history()
+        self._has_connected = True
         if self._pending_task is None:
             self._pending_task = asyncio.create_task(self._pending_retry_loop())
+
+    async def on_resumed(self) -> None:
+        LOGGER.info("Sesión de Discord reanudada; no hace falta recuperar historial.")
+
+    async def _recover_recent_history(self) -> None:
+        if self._recovery_lock.locked():
+            LOGGER.warning("Recuperación omitida: ya hay un escaneo en curso.")
+            return
+        async with self._recovery_lock:
+            hours = int(self.config["recovery_lookback_hours"])
+            maximum = int(self.config["recovery_max_messages"])
+            if not 1 <= hours <= 168 or not 1 <= maximum <= 1000:
+                LOGGER.error("Recuperación desactivada: lookback debe ser 1-168 h y máximo 1-1000.")
+                return
+
+            end = datetime.now(timezone.utc)
+            start = datetime.fromtimestamp(end.timestamp() - hours * 3600, tz=timezone.utc)
+            channels = (self.config["trade_channel_id"], self.config["completed_channel_id"])
+            LOGGER.info("Recuperación limitada: últimas %s horas, máximo %s mensajes por canal.", hours, maximum)
+            for channel_id in channels:
+                try:
+                    channel = self.get_channel(int(channel_id))
+                    if channel is None:
+                        channel = await self.fetch_channel(int(channel_id))
+                    if not hasattr(channel, "history") or getattr(channel, "guild", None) is None:
+                        LOGGER.error("Canal %s no es un canal de servidor accesible.", channel_id)
+                        continue
+                    if str(channel.guild.id) != self.config["guild_id"]:
+                        LOGGER.error("Canal %s pertenece a otro servidor; recuperación omitida.", channel_id)
+                        continue
+
+                    found: set[str] = set()
+                    scanned = 0
+                    overflow = False
+                    async for message in channel.history(limit=maximum + 1, after=start, before=end, oldest_first=True):
+                        if scanned >= maximum:
+                            overflow = True
+                            break
+                        scanned += 1
+                        if message.author.bot:
+                            continue
+                        found.add(str(message.id))
+                        try:
+                            await self._process_message(message)
+                            if str(channel_id) == self.config["completed_channel_id"]:
+                                captured_at = datetime.now(timezone.utc).isoformat()
+                                for key in ("w", "f", "l"):
+                                    emoji = discord.PartialEmoji.from_str(self.config[f"{key}_emoji"])
+                                    await self._reaction_snapshot(message, emoji, captured_at)
+                        except Exception:
+                            LOGGER.exception("No se pudo recuperar el mensaje %s.", message.id)
+
+                    if overflow:
+                        LOGGER.warning("Canal %s supera el límite; se omite reconciliación de eliminaciones.", channel_id)
+                        continue
+
+                    try:
+                        candidates = await self._service_call(
+                            self.service.get_recovery_candidates,
+                            str(channel_id), start.isoformat(), end.isoformat(), 1000,
+                        )
+                    except Exception:
+                        LOGGER.exception("No se pudieron consultar candidatos del canal %s.", channel_id)
+                        continue
+                    if len(candidates) >= 1000:
+                        LOGGER.warning("Canal %s tiene al menos 1000 candidatos; borrados no reconciliados.", channel_id)
+                        continue
+
+                    deleted = 0
+                    incomplete = False
+                    for candidate in candidates:
+                        message_id = str(candidate["message_id"])
+                        if message_id in found:
+                            continue
+                        try:
+                            await channel.fetch_message(int(message_id))
+                        except discord.NotFound:
+                            try:
+                                result = await self._service_call(
+                                    self.service.handle_message_deleted,
+                                    message_id, self.config["guild_id"], str(channel_id),
+                                )
+                                if result.get("status") == "RETRY_ANALYTICS":
+                                    await self._service_call(
+                                        self.service.handle_message_deleted,
+                                        message_id, self.config["guild_id"], str(channel_id),
+                                    )
+                                deleted += 1
+                            except Exception:
+                                incomplete = True
+                                LOGGER.exception("No se pudo marcar como eliminado %s.", message_id)
+                        except (discord.Forbidden, discord.HTTPException):
+                            incomplete = True
+                            LOGGER.exception("No se pudo verificar %s; no se marcará como eliminado.", message_id)
+                    LOGGER.info("Recuperación canal %s: %s leídos, %s borrados confirmados%s.",
+                        channel_id, scanned, deleted, " (incompleta)" if incomplete else "")
+                except (discord.Forbidden, discord.HTTPException):
+                    LOGGER.exception("No se pudo leer historial del canal %s.", channel_id)
+                except Exception:
+                    LOGGER.exception("Falló recuperación del canal %s; no se inferirán eliminaciones.", channel_id)
 
     async def _pending_retry_loop(self) -> None:
         await asyncio.sleep(2)
