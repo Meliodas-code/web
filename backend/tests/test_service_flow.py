@@ -112,3 +112,49 @@ def test_completed_channel_message_is_reported_agreement_source(monkeypatch):
 
     assert repository.processed[0][1] == "COMPLETED_TRADE"
     assert result["status"] == "PROCESSED"
+
+
+def test_reaction_snapshot_forwards_gateway_observation_time_and_zero_count(monkeypatch):
+    class Query:
+        def select(self, *_args): return self
+        def eq(self, *_args): return self
+        def limit(self, *_args): return self
+        def execute(self):
+            return SimpleNamespace(data=[{
+                "message_id": "m-1", "channel_id": "completed", "is_deleted": False,
+            }])
+
+    class Client:
+        def table(self, _name): return Query()
+
+    class Repository:
+        client = Client()
+        def __init__(self):
+            self.saved = None
+        def save_reaction_snapshot(self, **kwargs):
+            self.saved = kwargs
+        def get_unit_ids_for_message(self, _message_id):
+            return set()
+
+    repository = Repository()
+    service = _service(repository)
+    monkeypatch.setattr(service_module, "run_incremental_analytics_for_units", lambda *_args: None)
+
+    result = service.handle_reaction_snapshot({
+        "message_id": "m-1",
+        "guild_id": "guild",
+        "channel_id": "completed",
+        "emoji_key": "W",
+        "count": 0,
+        "is_completed_trade_channel": True,
+        "captured_at": "2026-12-26T13:00:00+01:00",
+    })
+
+    assert result["status"] == "SAVED"
+    assert repository.saved == {
+        "message_id": "m-1",
+        "channel_id": "completed",
+        "reaction_key": "W",
+        "reaction_count": 0,
+        "captured_at": "2026-12-26T12:00:00+00:00",
+    }
