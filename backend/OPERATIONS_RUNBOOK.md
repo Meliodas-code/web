@@ -75,3 +75,17 @@ If the adapter behaves unexpectedly, stop its process first. Disable the schedul
   worker stops mid-publication, rerun the same calculation; review idempotency
   before enabling the scheduled job. A transactional analytics RPC remains a
   release hardening item.
+
+
+## Atomic analytics publication
+
+- [ ] Confirm migration `20261226020000_sorcerer_analytics_atomicity.sql` and
+  `20261226021000_sorcerer_analytics_expiry_alignment.sql` are applied.
+- [ ] Daily analytics must publish through `si_publish_unit_analytics(...)`;
+  do not restore the former sequence of individual table writes.
+- [ ] The RPC is transactional and same-day idempotent. Verify one market
+  history row, one statistics row, one active prediction, one pending
+  evaluation and one active recommendation per unit/day after a rerun.
+- [ ] Keep execution restricted to `service_role`; the function is
+  `SECURITY INVOKER` and must not be exposed to anon/authenticated.
+- [ ] Never let analytics write `units.valor` or `unit_votes`.
