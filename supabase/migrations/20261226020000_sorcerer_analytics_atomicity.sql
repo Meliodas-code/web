@@ -240,7 +240,7 @@ begin
             confidence = nullif(p_recommendation->>'confidence', '')::numeric,
             sufficient_data = coalesce((p_recommendation->>'sufficient_data')::boolean, false),
             is_active = true,
-            expires_at = v_prediction_created_at + ((p_prediction->>'horizon_days')::integer * interval '1 day')
+            expires_at = v_day_start + ((p_prediction->>'horizon_days')::integer * interval '1 day')
         where id = v_recommendation_id;
     end if;
 
