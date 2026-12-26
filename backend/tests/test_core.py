@@ -971,3 +971,48 @@ def test_wfl_snapshot_repository_rejects_unknown_rpc_status():
         assert "si_save_reaction_snapshot" in str(exc)
     else:
         raise AssertionError("Unexpected snapshot RPC status must fail loudly")
+
+
+def test_unit_observations_count_standalone_looking_for_without_mixing_trade_reports():
+    rows = [
+        {
+            "discord_message_id": "offer-1",
+            "trade_type": "OFFER",
+            "offered_items": [{"unit_id": 7}],
+            "requested_items": [{"unit_id": 8}],
+            "confidence_score": 0.9,
+            "author_discord_id": "u1",
+        },
+        {
+            "discord_message_id": "lf-1",
+            "trade_type": "LOOKING_FOR",
+            "offered_items": [],
+            "requested_items": [{"unit_id": 7}],
+            "confidence_score": 0.8,
+            "author_discord_id": "u2",
+        },
+        {
+            "discord_message_id": "agreement-1",
+            "trade_type": "AGREEMENT",
+            "offered_items": [{"unit_id": 7}],
+            "requested_items": [{"unit_id": 8}],
+            "confidence_score": 1.0,
+            "author_discord_id": "u3",
+        },
+        {
+            "discord_message_id": "confirmed-1",
+            "trade_type": "TRADE_CONFIRMED",
+            "offered_items": [{"unit_id": 7}],
+            "requested_items": [{"unit_id": 8}],
+            "confidence_score": 1.0,
+            "author_discord_id": "u4",
+        },
+    ]
+
+    data = build_unit_observations(rows)
+    assert data[7]["offers"] == 1
+    assert data[7]["looking_for"] == 1
+    assert data[7]["observation_count"] == 2
+    assert data[7]["unique_users"] == 2
+    assert data[7]["reported_agreements"] == 1
+    assert data[7]["confirmed_trades"] == 1
