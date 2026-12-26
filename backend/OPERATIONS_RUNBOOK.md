@@ -30,6 +30,21 @@ This runbook covers the safe hand-off from the current feature branch to a later
 - [ ] Confirm W/F/L recovery sends current counts, including zeros, with a UTC capture timestamp.
 - [ ] Remember that messages created and deleted entirely during downtime cannot be recovered from Discord history.
 
+## Durable pending-message recovery
+
+- [ ] Confirm the adapter calls `service.reprocess_pending_queue(limit=200)`
+  after startup and periodically (recommended every 60 seconds).
+- [ ] Confirm a row remains `PENDING` when parsing/discovery persistence fails
+  after the initial message save, and that a later pass can process it.
+- [ ] Confirm one failing message does not block later pending messages.
+- [ ] Keep `REVIEW` separate: only rerun the manual review queue after a
+  verified emoji mapping or other owner correction.
+- [ ] If the initial message save fails before a row exists, retain/retry the
+  gateway event and use bounded Discord history recovery after non-resumable
+  reconnects. Never acknowledge a raised service call as success.
+- [ ] If incremental analytics fails after parsing commits, use the daily
+  analytics reconciliation as the backstop.
+
 ## First controlled ingestion
 
 Use a small, supervised test in the configured channels:
