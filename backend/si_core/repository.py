@@ -187,6 +187,19 @@ class SupabaseRepository:
         row = rows[0]
         return _unit_ids(row, "offered_items") | _unit_ids(row, "requested_items")
 
+    def list_pending_messages(self, limit: int = 200) -> list[dict[str, Any]]:
+        """Return a bounded oldest-first batch of persisted messages awaiting parsing."""
+        bounded_limit = max(1, min(int(limit), 1000))
+        return (
+            self.client.table("discord_messages")
+            .select("message_id,channel_id,received_at")
+            .eq("parser_status", "PENDING")
+            .eq("is_deleted", False)
+            .order("received_at")
+            .limit(bounded_limit)
+            .execute().data or []
+        )
+
     def list_recovery_candidates(
         self, guild_id: str, channel_id: str, after: str, before: str, limit: int
     ) -> list[dict[str, Any]]:
