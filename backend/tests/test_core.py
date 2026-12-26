@@ -546,30 +546,24 @@ def test_reaction_snapshot_rejects_timezone_naive_timestamp():
 def test_repository_persists_supplied_reaction_capture_time():
     from si_core.repository import SupabaseRepository
 
-    class Insert:
-        def __init__(self, client):
-            self.client = client
+    class RpcCall:
         def execute(self):
-            return None
-
-    class Table:
-        def __init__(self, client):
-            self.client = client
-        def insert(self, payload):
-            self.client.payload = payload
-            return Insert(self.client)
+            return type("Response", (), {"data": {"status": "SAVED", "snapshot_id": 1}})()
 
     class Client:
-        payload = None
-        def table(self, name):
-            assert name == "trade_reaction_snapshots"
-            return Table(self)
+        def __init__(self):
+            self.args = None
+        def rpc(self, name, args):
+            assert name == "si_save_reaction_snapshot"
+            self.args = args
+            return RpcCall()
 
     client = Client()
-    SupabaseRepository(client).save_reaction_snapshot(
+    status = SupabaseRepository(client).save_reaction_snapshot(
         "m1", "completed", "W", 3, "2026-12-26T12:00:00+01:00"
     )
-    assert client.payload["captured_at"] == "2026-12-26T11:00:00+00:00"
+    assert status == "SAVED"
+    assert client.args["p_captured_at"] == "2026-12-26T11:00:00+00:00"
 
 def test_idempotent_retry_retries_transient_database_code_with_jitter():
     from si_core.resilience import execute_idempotent
