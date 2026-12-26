@@ -317,6 +317,10 @@ def evaluate_due_predictions(repository: SupabaseRepository, limit: int = 1000) 
             unit_id = int(row["unit_id"])
             if unit_id in audit_failed_units:
                 failed += 1
+                failure_details.append({
+                    "prediction_history_id": row.get("id"),
+                    "error": "Could not read the value-change audit for this unit.",
+                })
                 continue
             if int(row["official_value_at_issue"]) <= 0:
                 update = {
