@@ -63,6 +63,7 @@ Forward events only through these methods:
 - Create/edit: `service.handle_message(event)`
 - Delete: `service.handle_message_deleted(message_id, guild_id, channel_id)`
 - W/F/L current-count snapshot: `service.handle_reaction_snapshot(event)`
+- Startup/periodic durable parser retry: `service.reprocess_pending_queue(limit=200)`
 - After manual emoji mapping: `service.reprocess_review_queue(limit=200)`
 
 Do not write directly to `discord_messages`, `message_revisions`, `trades_log`, `emoji_discovery_log`, `emoji_discovery_observations`, `trade_reaction_snapshots`, predictions or statistics. Do not call the SQL RPCs directly. The core owns those operations.
@@ -87,6 +88,25 @@ For deletes, call the service soft-delete method. Never hard-delete database rec
 **Preserve per-message event order.** Create, edit and delete callbacks for the same Discord message must pass through one per-message serialized queue/lock in the order received from the gateway. Do not let a slow create/edit handler finish after a later delete has already been processed, because the core's soft-delete update only affects an ingested row. Different message IDs may still be processed concurrently. If a delete cannot be safely ordered with an earlier pending create/edit for that same message, retry it after the pending operation; do not silently drop it.
 
 Handle bot-authored messages deliberately: ignore the bot's own messages to prevent loops; do not blanket-ignore all other bots unless there is a clear reason and it is documented.
+
+## Durable pending-message retry
+
+The core saves each new or edited source message as `PENDING` before parsing.
+If a later parser/discovery/database step fails, the row remains durable and
+must not be acknowledged as processed.
+
+Call `service.reprocess_pending_queue(limit=200)` once after service startup
+and periodically (recommended every 60 seconds). The core processes the oldest
+pending rows in bounded batches, isolates per-message failures and leaves
+failed rows pending for a later pass. Do not retry `REVIEW` rows through this
+method; those wait for manual mapping and are reprocessed through
+`service.reprocess_review_queue(limit=200)` after the owner verifies mappings.
+
+If the initial save itself fails before a message row exists, retain/retry the
+gateway event in the adapter and rely on bounded Discord history recovery after
+a non-resumable reconnect. Do not treat a raised service exception as success.
+The daily analytics worker is the backstop if parsing committed but the
+incremental analytics refresh failed afterward.
 
 ## W/F/L reaction behavior
 
