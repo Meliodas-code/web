@@ -577,6 +577,101 @@ def test_prediction_expiry_normalizes_naive_timestamp_to_utc():
     assert expiry == "2026-12-27T03:20:00+00:00"
 
 
+def test_due_prediction_evaluation_is_bounded_and_isolates_failed_rows():
+    from datetime import datetime, timedelta, timezone
+    from si_core.worker import evaluate_due_predictions
+
+    issued = (datetime.now(timezone.utc) - timedelta(days=9)).isoformat()
+    rows = [
+        {"id": 1, "unit_id": 7, "official_value_at_issue": 100,
+         "predicted_value": 110, "predicted_trend": "UP", "horizon_days": 7,
+         "issued_at": issued, "evaluation_revision": 1},
+        {"id": 2, "unit_id": 8, "official_value_at_issue": 100,
+         "predicted_value": 100, "predicted_trend": "STABLE", "horizon_days": 7,
+         "issued_at": issued, "evaluation_revision": 1},
+    ]
+
+    class Query:
+        def __init__(self, table):
+            self.table = table
+            self.filters = []
+            self.update_payload = None
+        def select(self, *_args): return self
+        def eq(self, key, value):
+            self.filters.append((key, value)); return self
+        def order(self, *_args, **_kwargs): return self
+        def range(self, start, end):
+            assert start == 0 and end == 1
+            return self
+        def in_(self, *_args): return self
+        def gte(self, *_args): return self
+        def lte(self, *_args): return self
+        def update(self, payload):
+            self.update_payload = payload
+            return self
+        def execute(self):
+            if self.table == "prediction_history" and self.update_payload is None:
+                return SimpleNamespace(data=rows)
+            if self.table == "value_change_audit":
+                return SimpleNamespace(data=[])
+            if self.table == "prediction_history":
+                row_id = dict(self.filters).get("id")
+                if row_id == 1:
+                    raise RuntimeError("temporary write failure")
+                assert dict(self.filters).get("evaluation_status") == "PENDING"
+                return SimpleNamespace(data=[{"id": row_id}])
+            raise AssertionError(self.table)
+
+    class Client:
+        def table(self, name): return Query(name)
+
+    result = evaluate_due_predictions(SimpleNamespace(client=Client()), limit=2)
+
+    assert result == {
+        "scanned": 2, "evaluated": 1, "not_due": 0, "not_evaluable": 0,
+        "already_claimed": 0, "failed": 1, "has_more": True,
+    }
+
+
+def test_due_prediction_evaluation_does_not_overwrite_concurrently_evaluated_row():
+    from datetime import datetime, timedelta, timezone
+    from si_core.worker import evaluate_due_predictions
+
+    issued = (datetime.now(timezone.utc) - timedelta(days=9)).isoformat()
+    row = {"id": 3, "unit_id": 9, "official_value_at_issue": 100,
+           "predicted_value": 100, "predicted_trend": "STABLE", "horizon_days": 7,
+           "issued_at": issued, "evaluation_revision": 1}
+
+    class Query:
+        def __init__(self, table):
+            self.table = table
+            self.filters = []
+            self.payload = None
+        def select(self, *_args): return self
+        def eq(self, key, value): self.filters.append((key, value)); return self
+        def order(self, *_args, **_kwargs): return self
+        def range(self, *_args): return self
+        def in_(self, *_args): return self
+        def gte(self, *_args): return self
+        def lte(self, *_args): return self
+        def update(self, payload): self.payload = payload; return self
+        def execute(self):
+            if self.table == "prediction_history" and self.payload is None:
+                return SimpleNamespace(data=[row])
+            if self.table == "value_change_audit":
+                return SimpleNamespace(data=[])
+            assert dict(self.filters).get("evaluation_status") == "PENDING"
+            return SimpleNamespace(data=[])
+
+    class Client:
+        def table(self, name): return Query(name)
+
+    result = evaluate_due_predictions(SimpleNamespace(client=Client()))
+    assert result["already_claimed"] == 1
+    assert result["evaluated"] == 0
+    assert result["failed"] == 0
+
+
 def test_prediction_evaluation_uses_value_at_maturity_not_later_current_value():
     from si_core.worker import _prediction_value_at_horizon
 
