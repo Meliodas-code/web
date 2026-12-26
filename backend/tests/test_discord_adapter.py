@@ -27,6 +27,9 @@ def test_config_uses_existing_discord_ids_and_default_reaction_labels(monkeypatc
     assert config["trade_channel_id"] == "1231458151514247168"
     assert config["completed_channel_id"] == "1231458313259188224"
     assert (config["w_emoji"], config["f_emoji"], config["l_emoji"]) == ("W", "F", "L")
+    assert config["recovery_enabled"] is True
+    assert config["recovery_lookback_hours"] == 24
+    assert config["recovery_max_messages"] == 500
 
 
 def test_emoji_match_accepts_configured_name_or_custom_emoji_id():
