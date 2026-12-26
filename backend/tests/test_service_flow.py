@@ -277,3 +277,47 @@ def test_stale_reaction_snapshot_is_ignored_without_recalculating_analytics(monk
     })
     assert result == {"status": "IGNORED", "reason": "stale_reaction_snapshot"}
     assert analytics_calls == []
+
+
+def test_wfl_snapshot_requests_retry_when_analytics_refresh_is_partial(monkeypatch):
+    class Query:
+        def select(self, *_args): return self
+        def eq(self, *_args): return self
+        def limit(self, *_args): return self
+        def execute(self):
+            return SimpleNamespace(data=[{
+                "message_id": "m-1", "channel_id": "completed", "is_deleted": False,
+            }])
+
+    class Client:
+        def table(self, _name): return Query()
+
+    class Repository:
+        client = Client()
+        def __init__(self): self.saved = []
+        def save_reaction_snapshot(self, **kwargs):
+            self.saved.append(kwargs)
+            return "SAVED"
+        def get_unit_ids_for_message(self, _message_id): return {11}
+
+    repository = Repository()
+    service = _service(repository)
+    monkeypatch.setattr(
+        service_module,
+        "run_incremental_analytics_for_units",
+        lambda _repo, ids: {
+            "units_refreshed": 0, "units_skipped": 0, "units_failed": 1,
+        },
+    )
+
+    result = service.handle_reaction_snapshot({
+        "message_id": "m-1", "guild_id": "guild", "channel_id": "completed",
+        "emoji_key": "W", "count": 3, "is_completed_trade_channel": True,
+        "captured_at": "2026-12-26T13:00:00+00:00",
+    })
+
+    assert result["status"] == "RETRY_ANALYTICS"
+    assert result["analytics_refresh"]["units_failed"] == 1
+    assert repository.saved[0]["captured_at"] == "2026-12-26T13:00:00+00:00"
+
+
