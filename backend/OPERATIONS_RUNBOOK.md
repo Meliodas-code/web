@@ -68,13 +68,10 @@ If the adapter behaves unexpectedly, stop its process first. Disable the schedul
 - [ ] Confirm the adapter does not mark a Discord event complete when a service
   call raises, and that recovery can replay the event in order.
 - [ ] Do not add generic retries around non-idempotent INSERT operations.
-- [ ] A W/F/L snapshot may need a later recovery snapshot after an ambiguous
-  write failure; the current core deliberately avoids retrying its INSERT to
-  prevent duplicate rows.
-- [ ] Analytics publication currently consists of several separate writes. If a
-  worker stops mid-publication, rerun the same calculation; review idempotency
-  before enabling the scheduled job. A transactional analytics RPC remains a
-  release hardening item.
+- [ ] W/F/L snapshots use an idempotent RPC and generated UTC-second key;
+  confirm stale/out-of-order observations do not replace newer counts.
+- [ ] Analytics publication uses one transactional RPC per unit. If a worker
+  stops, rerun the same daily calculation; same-day publication is idempotent.
 
 
 ## Atomic analytics publication
