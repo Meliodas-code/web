@@ -158,3 +158,49 @@ def test_reaction_snapshot_forwards_gateway_observation_time_and_zero_count(monk
         "reaction_count": 0,
         "captured_at": "2026-12-26T12:00:00+00:00",
     }
+
+
+def test_recovery_candidates_are_bounded_to_configured_channel_and_utc_window():
+    class RecoveryRepository(FakeRepository):
+        def __init__(self):
+            super().__init__()
+            self.recovery_args = None
+        def list_recovery_candidates(self, *args):
+            self.recovery_args = args
+            return [{"message_id": "m-2", "channel_id": "trade"}]
+
+    repository = RecoveryRepository()
+    service = _service(repository)
+    rows = service.get_recovery_candidates(
+        "trade",
+        "2026-12-26T10:00:00+01:00",
+        "2026-12-26T12:00:00+01:00",
+        limit=5000,
+    )
+
+    assert rows == [{"message_id": "m-2", "channel_id": "trade"}]
+    assert repository.recovery_args == (
+        "guild", "trade", "2026-12-26T10:00:00+01:00",
+        "2026-12-26T12:00:00+01:00", 1000,
+    )
+
+
+def test_recovery_candidates_reject_unconfigured_channel_and_naive_dates():
+    service = _service(FakeRepository())
+    try:
+        service.get_recovery_candidates(
+            "random", "2026-12-26T10:00:00+00:00", "2026-12-26T12:00:00+00:00"
+        )
+    except ValueError as exc:
+        assert "not configured" in str(exc)
+    else:
+        raise AssertionError("Unconfigured recovery channel must be rejected")
+
+    try:
+        service.get_recovery_candidates(
+            "trade", "2026-12-26T10:00:00", "2026-12-26T12:00:00+00:00"
+        )
+    except ValueError as exc:
+        assert "timezone" in str(exc)
+    else:
+        raise AssertionError("Timezone-naive recovery window must be rejected")
