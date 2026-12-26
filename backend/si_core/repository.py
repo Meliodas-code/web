@@ -229,17 +229,28 @@ class SupabaseRepository:
 
     def save_reaction_snapshot(self, message_id: str, channel_id: str,
                                reaction_key: str, reaction_count: int,
-                               captured_at: str | None = None) -> None:
+                               captured_at: str | None = None) -> str:
+        """Persist a W/F/L full-count snapshot idempotently in PostgreSQL."""
         if reaction_key not in {"W", "F", "L"}:
             raise ValueError("Only W/F/L reaction snapshots can be stored")
-        observed_at = _as_utc_datetime(captured_at) if captured_at else None
-        self.client.table("trade_reaction_snapshots").insert({
-            "message_id": str(message_id),
-            "channel_id": str(channel_id),
-            "reaction_key": reaction_key,
-            "reaction_count": int(reaction_count),
-            "captured_at": observed_at.isoformat() if observed_at else _utc_now(),
-        }).execute()
+        observed_at = _as_utc_datetime(captured_at) if captured_at else datetime.now(timezone.utc)
+        response = execute_idempotent(lambda: self.client.rpc(
+            "si_save_reaction_snapshot",
+            {
+                "p_message_id": str(message_id),
+                "p_channel_id": str(channel_id),
+                "p_reaction_key": reaction_key,
+                "p_reaction_count": int(reaction_count),
+                "p_captured_at": observed_at.isoformat(),
+            },
+        ).execute()).data
+        if isinstance(response, list):
+            response = response[0] if response else None
+        if not isinstance(response, dict) or response.get("status") not in {
+            "SAVED", "STALE", "SOURCE_NOT_READY", "SOURCE_DELETED"
+        }:
+            raise RuntimeError("si_save_reaction_snapshot returned an invalid response")
+        return str(response["status"])
 
 
     def persist_unit_analytics(self, unit: dict[str, Any], observation: dict[str, Any],
