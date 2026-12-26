@@ -44,10 +44,13 @@ class SorcererIntelligenceService:
             return {"status": "RETRY", "reason": "message_changed_during_parse"}
         affected_unit_ids = set(previous_unit_ids)
         affected_unit_ids.update(item["unit_id"] for item in parsed.offered_items + parsed.requested_items)
-        if affected_unit_ids:
-            run_incremental_analytics_for_units(self.repository, affected_unit_ids)
+        analytics_refresh = run_incremental_analytics_for_units(self.repository, affected_unit_ids)
         return {
-            "status": "REVIEW" if parsed.parser_status != "PARSED" else "PROCESSED",
+            "status": (
+                "RETRY_ANALYTICS" if analytics_refresh.get("units_failed", 0)
+                else "REVIEW" if parsed.parser_status != "PARSED" else "PROCESSED"
+            ),
+            "analytics_refresh": analytics_refresh,
             "message_type": parsed.message_type,
             "confidence": parsed.confidence,
             "unknown_emojis": parsed.unknown_emojis,
@@ -61,9 +64,11 @@ class SorcererIntelligenceService:
             return {"status": "IGNORED", "reason": "channel_not_configured"}
         affected_unit_ids = self.repository.get_unit_ids_for_message(str(message_id))
         self.repository.mark_message_deleted(str(message_id))
-        if affected_unit_ids:
-            run_incremental_analytics_for_units(self.repository, affected_unit_ids)
-        return {"status": "DELETED_FLAGGED"}
+        analytics_refresh = run_incremental_analytics_for_units(self.repository, affected_unit_ids)
+        return {
+            "status": "RETRY_ANALYTICS" if analytics_refresh.get("units_failed", 0) else "DELETED_FLAGGED",
+            "analytics_refresh": analytics_refresh,
+        }
 
     def get_recovery_candidates(
         self, channel_id: str, after: str, before: str, limit: int = 500
@@ -99,10 +104,13 @@ class SorcererIntelligenceService:
         affected_unit_ids = self.repository.get_unit_ids_for_message(message_id)
         parsed = self.repository.reprocess_message(message_id, source_kind=source_kind)
         affected_unit_ids.update(item["unit_id"] for item in parsed.offered_items + parsed.requested_items)
-        if affected_unit_ids:
-            run_incremental_analytics_for_units(self.repository, affected_unit_ids)
+        analytics_refresh = run_incremental_analytics_for_units(self.repository, affected_unit_ids)
         return {
-            "status": "REVIEW" if parsed.parser_status != "PARSED" else "PROCESSED",
+            "status": (
+                "RETRY_ANALYTICS" if analytics_refresh.get("units_failed", 0)
+                else "REVIEW" if parsed.parser_status != "PARSED" else "PROCESSED"
+            ),
+            "analytics_refresh": analytics_refresh,
             "message_type": parsed.message_type,
             "unknown_emojis": parsed.unknown_emojis,
             "warnings": parsed.warnings,
@@ -135,10 +143,10 @@ class SorcererIntelligenceService:
             except Exception:
                 # Keep the database row PENDING; a later bounded pass can retry it.
                 failed += 1
-        if affected_unit_ids:
-            run_incremental_analytics_for_units(self.repository, affected_unit_ids)
+        analytics_refresh = run_incremental_analytics_for_units(self.repository, affected_unit_ids)
         return {
             "scanned": len(rows),
+            "analytics_refresh": analytics_refresh,
             "processed": processed,
             "review": review,
             "failed": failed,
@@ -168,10 +176,10 @@ class SorcererIntelligenceService:
             except Exception:
                 # A single malformed/stale row must not stop the rest of the manual queue.
                 failed += 1
-        if affected_unit_ids:
-            run_incremental_analytics_for_units(self.repository, affected_unit_ids)
+        analytics_refresh = run_incremental_analytics_for_units(self.repository, affected_unit_ids)
         return {
             "scanned": len(rows),
+            "analytics_refresh": analytics_refresh,
             "processed": processed,
             "still_review": still_review,
             "failed": failed,
@@ -226,6 +234,9 @@ class SorcererIntelligenceService:
             return {"status": "IGNORED", "reason": "stale_reaction_snapshot"}
 
         affected_unit_ids = self.repository.get_unit_ids_for_message(str(event["message_id"]))
-        if affected_unit_ids:
-            run_incremental_analytics_for_units(self.repository, affected_unit_ids)
-        return {"status": "SAVED", "reaction_summary": summary}
+        analytics_refresh = run_incremental_analytics_for_units(self.repository, affected_unit_ids)
+        return {
+            "status": "RETRY_ANALYTICS" if analytics_refresh.get("units_failed", 0) else "SAVED",
+            "analytics_refresh": analytics_refresh,
+            "reaction_summary": summary,
+        }
