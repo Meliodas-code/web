@@ -4,7 +4,6 @@ import argparse
 import asyncio
 import logging
 import os
-import time
 from datetime import datetime, timezone
 from typing import Any
 
@@ -104,8 +103,8 @@ class SorcererBot(discord.Client):
             ),
         }
 
-    async def _service_call(self, callback, *args):
-        return await asyncio.to_thread(callback, *args)
+    async def _service_call(self, callback, *args, **kwargs):
+        return await asyncio.to_thread(callback, *args, **kwargs)
 
     async def _retry_message(self, event: dict[str, Any]) -> dict[str, Any]:
         last_error: Exception | None = None
