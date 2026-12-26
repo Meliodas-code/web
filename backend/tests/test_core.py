@@ -474,3 +474,48 @@ def test_prediction_expiry_normalizes_naive_timestamp_to_utc():
 
     expiry = _prediction_expiry(1, datetime(2026, 12, 26, 3, 20))
     assert expiry == "2026-12-27T03:20:00+00:00"
+
+
+def test_prediction_evaluation_uses_value_at_maturity_not_later_current_value():
+    from si_core.worker import _prediction_value_at_horizon
+
+    prediction = {
+        "issued_at": "2026-01-01T12:00:00+00:00",
+        "horizon_days": 7,
+        "official_value_at_issue": 100,
+    }
+    audits = [
+        {"id": 4, "new_value": 160, "changed_at": "2026-01-10T12:00:00+00:00"},
+        {"id": 3, "new_value": 120, "changed_at": "2026-01-08T12:00:00+00:00"},
+        {"id": 2, "new_value": 90, "changed_at": "2026-01-01T11:00:00+00:00"},
+    ]
+    assert _prediction_value_at_horizon(prediction, audits) == 120
+
+
+def test_prediction_evaluation_uses_issue_value_when_no_change_before_maturity():
+    from si_core.worker import _prediction_value_at_horizon
+
+    prediction = {
+        "issued_at": "2026-01-01T12:00:00+00:00",
+        "horizon_days": 7,
+        "official_value_at_issue": 100,
+    }
+    audits = [
+        {"id": 5, "new_value": 130, "changed_at": "2026-01-09T12:00:01+00:00"},
+        {"id": 2, "new_value": 80, "changed_at": "2026-01-01T11:00:00+00:00"},
+    ]
+    assert _prediction_value_at_horizon(prediction, audits) == 100
+
+
+def test_prediction_evaluation_accepts_value_change_exactly_at_maturity():
+    from si_core.worker import _prediction_value_at_horizon
+
+    prediction = {
+        "issued_at": "2026-01-01T12:00:00+00:00",
+        "horizon_days": 7,
+        "official_value_at_issue": 100,
+    }
+    audits = [
+        {"id": 7, "new_value": 125, "changed_at": "2026-01-08T12:00:00+00:00"},
+    ]
+    assert _prediction_value_at_horizon(prediction, audits) == 125
