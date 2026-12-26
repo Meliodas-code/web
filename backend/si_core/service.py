@@ -104,13 +104,13 @@ class SorcererIntelligenceService:
         affected_unit_ids = self.repository.get_unit_ids_for_message(message_id)
         parsed = self.repository.reprocess_message(message_id, source_kind=source_kind)
         affected_unit_ids.update(item["unit_id"] for item in parsed.offered_items + parsed.requested_items)
-        analytics_refresh = run_incremental_analytics_for_units(self.repository, affected_unit_ids)
+        analytics_refresh = run_incremental_analytics_for_units(self.repository, affected_unit_ids) or {}
         return {
             "status": (
                 "RETRY_ANALYTICS" if analytics_refresh.get("units_failed", 0)
                 else "REVIEW" if parsed.parser_status != "PARSED" else "PROCESSED"
             ),
-            "analytics_refresh": analytics_refresh,
+            **({"analytics_refresh": analytics_refresh} if analytics_refresh.get("units_failed", 0) else {}),
             "message_type": parsed.message_type,
             "unknown_emojis": parsed.unknown_emojis,
             "warnings": parsed.warnings,
