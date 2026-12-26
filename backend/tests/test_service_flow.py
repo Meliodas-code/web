@@ -321,3 +321,21 @@ def test_wfl_snapshot_requests_retry_when_analytics_refresh_is_partial(monkeypat
     assert repository.saved[0]["captured_at"] == "2026-12-26T13:00:00+00:00"
 
 
+
+
+def test_reaction_count_rejects_fractional_and_boolean_values():
+    from si_core.contracts import validate_reaction_event
+
+    base = {
+        "message_id": "m-1",
+        "channel_id": "completed",
+        "emoji_key": "W",
+        "is_completed_trade_channel": True,
+    }
+    for invalid_count in (1.5, True, "2"):
+        try:
+            validate_reaction_event({**base, "count": invalid_count})
+        except ValueError as exc:
+            assert "integer" in str(exc)
+        else:
+            raise AssertionError(f"Invalid reaction count accepted: {invalid_count!r}")
