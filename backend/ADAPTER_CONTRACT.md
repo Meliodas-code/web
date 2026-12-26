@@ -168,6 +168,28 @@ The bot needs View Channel, Read Message History and access to the configured ch
   the browser.
 
 
+## Durable parser retry queue
+
+A message is first committed with `parser_status='PENDING'`. It becomes
+`PROCESSED` or `REVIEW` only after parser output and the current trade row
+are committed together. If parsing, unknown-emoji discovery or the parse RPC
+fails after the message row was saved, it remains `PENDING` and is eligible
+for a later bounded retry.
+
+The adapter should call `service.reprocess_pending_queue(limit=200)` once
+after startup and periodically (for example, every 60 seconds). The core reads
+oldest-first, caps each batch at 1000, isolates failures per message and leaves
+failed rows pending for the next pass. It refreshes analytics for units from
+successfully parsed rows. Do not call this queue for `REVIEW` rows: those are
+intentionally waiting for manual emoji/format correction and use
+`service.reprocess_review_queue(limit=200)` after mappings change.
+
+Rows that never reached the database cannot enter this queue. The adapter must
+still retain/retry a failed gateway event and use the bounded Discord history
+recovery after a non-resumable reconnect. Daily analytics remains the backstop
+for a transient incremental-analytics failure after parsing has already
+committed.
+
 ## Transient Supabase failures
 
 The core performs bounded retries (three attempts maximum, exponential backoff
