@@ -75,6 +75,17 @@ was committed. Incremental and daily refreshes isolate errors per unit and expos
 When an event handler returns `RETRY_ANALYTICS`, the adapter must retry the same
 idempotent message or reaction event (preserving W/F/L `captured_at`).
 
+## Prediction evaluation recovery
+
+Matured `prediction_history` rows are evaluated oldest-first in batches capped
+at 1000. Each row transitions from `PENDING` only if it is still pending when
+the conditional update runs; concurrent workers therefore cannot overwrite an
+already completed evaluation. A row-level failure remains `PENDING` for a later
+run, while other rows continue. Audit-read failures leave affected units'
+evaluations pending. The daily job exits unsuccessfully if any evaluation row
+fails, making the issue visible in Actions. Evaluation uses the last audited
+official value at or before exact maturity, never a later current value.
+
 ## Analytics and publication
 
 `si_core.analytics` aggregates current parser versions. Only distinct OFFER source messages contribute to offer/demand sample counts. AGREEMENT reports are tracked separately and contribute W/F/L sentiment for units in that report. They do not count as confirmed trades. Liquidity uses confirmed trades only.
