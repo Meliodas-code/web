@@ -319,6 +319,52 @@ def test_review_queue_isolates_one_failed_message(monkeypatch):
     assert analytics == [{4}]
 
 
+def test_incremental_analytics_isolates_failed_unit_and_continues():
+    class Query:
+        def __init__(self, table):
+            self.table = table
+            self.filters = {}
+        def select(self, *_args): return self
+        def in_(self, key, values):
+            self.filters[key] = values
+            return self
+        def eq(self, key, value):
+            self.filters[key] = value
+            return self
+        def contains(self, key, value):
+            self.filters[key] = value
+            return self
+        def range(self, *_args): return self
+        def order(self, *_args, **_kwargs): return self
+        def execute(self):
+            if self.table == "units":
+                return type("Response", (), {"data": [
+                    {"id": 1, "nombre": "Unit 1", "nombre_en": "Unit 1", "valor": 10},
+                    {"id": 2, "nombre": "Unit 2", "nombre_en": "Unit 2", "valor": 20},
+                ]})()
+            if self.table == "trades_log":
+                offered = self.filters.get("offered_items")
+                if offered == [{"unit_id": 1}]:
+                    raise RuntimeError("temporary read failure")
+                return type("Response", (), {"data": []})()
+            raise AssertionError(f"Unexpected table: {self.table}")
+
+    class Client:
+        def table(self, name): return Query(name)
+
+    class Repository:
+        client = Client()
+        def __init__(self): self.persisted = []
+        def persist_unit_analytics(self, unit, observation, forecast, calculation_date):
+            self.persisted.append(int(unit["id"]))
+
+    repository = Repository()
+    result = run_incremental_analytics_for_units(repository, {1, 2})
+
+    assert result == {"units_refreshed": 1, "units_skipped": 0, "units_failed": 1}
+    assert repository.persisted == [2]
+
+
 def test_reaction_snapshot_rejects_message_from_different_channel():
     class Query:
         def select(self, *_args): return self
