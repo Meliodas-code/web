@@ -185,7 +185,9 @@ def build_market_statistics(observation: dict[str, Any], history_values: list[in
     ratio = observation.get("looking_for", 0) / offers if offers else None
     return {
         "volatility_score": volatility,
-        "liquidity_index": round(min(100.0, confirmed / offers * 100), 2) if offers else None,
+        # This is a confirmed-trades-to-offers proxy, not a direct measure of all market depth.
+        # With no independently confirmed trades, liquidity is unknown rather than proven zero.
+        "liquidity_index": round(min(100.0, confirmed / offers * 100), 2) if offers and confirmed > 0 else None,
         "demand_supply_ratio": round(ratio, 4) if ratio is not None else None,
         "sufficient_data": int(observation.get("observation_count", 0)) >= min_observations,
         "formula_version": FORMULA_VERSION,
