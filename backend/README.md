@@ -24,6 +24,15 @@ Ignore other guilds/channels. No user allowlist is required. The owner manages e
 
 Copy `.env.example` to `.env` in the trusted backend environment. The Discord IDs are already configured. Keep `DISCORD_TOKEN`, `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` private. Never commit `.env`, print secret values in logs, or expose the service-role key to the browser.
 
+## Windows quick start (available after Discord adapter implementation)
+
+The final bot package will provide two double-click files:
+1. `CONFIGURAR_BOT.bat` installs dependencies and opens the local `.env` file in Notepad.
+2. Paste `DISCORD_TOKEN`, `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`, save and close.
+3. Double-click `INICIAR_BOT.bat` to start the bot.
+
+The actual bot entry point and these scripts are still pending implementation. Do not try to start the bot before those files exist. The local `.env` must never be uploaded to GitHub.
+
 ## Supabase migration status
 
 The migration `supabase/migrations/20261225180000_sorcerer_intelligence_semantics_wfl.sql` has been applied to the linked Supabase project and verified.
