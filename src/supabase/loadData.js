@@ -194,6 +194,7 @@ export async function loadUnitsAndVotes() {
     if (!nombre) continue;
     const valor = row.valor != null ? Number(row.valor) : 0;
     units_out.push({
+      id: row.id != null ? Number(row.id) : null,
       nombre,
       nombre_en: row.nombre_en || "",
       valor,
